@@ -2,7 +2,7 @@
 
 Covers all models. This chapter is about getting numbers you can trust. What counts as "quality preserved" is in [15](15-quality-and-release-gates.md).
 
-> **Read when:** always, before the first number. **Ledger tags:** every row.
+> **Read when:** always, before the first number. **Skip when:** never before a comparison. **Ledger tags:** all conditions, especially `#long-context` `#batch` `#quality-risk`.
 
 ## Build a reference before you optimize (Hy4 Flash)
 
@@ -55,11 +55,37 @@ Covers all models. This chapter is about getting numbers you can trust. What cou
 - A CLI run of the engine without a context size did not keep every expert in VRAM and took the general path: checks of the resident path without it checked nothing.
 - `nsys` does not see kernels inside a CUDA graph (profile with the graph off), and `nsys stats` does not overwrite an older CSV.
 
+## A faster number with a different control (December 2026)
+
+| Trap | What exposed it | Cheapest retest |
+|---|---|---|
+| Configured vs filled | Tundra's launcher once consumed `--max-context` without passing it to native runners. A requested 256K could become 8K-32K. | Read the effective limit and fill to the edge with output room. A startup allocation is not a prompt. |
+| Warm prefix counted as fresh | In the [Qwen4 repeat](11-sessions-and-prompt-cache.md) only 15 tokens were new (calc). | Use unique input and disable reuse for the cold arm. Check the cached counter, then measure a repeat separately. |
+| Changed residency | A 12 GiB reservation on a 24 GB RTX 3090 is not a physical 12 GB GPU. A balloon can appear in total peak. | Record the cap method, device and process peaks, slot count and host bytes. Keep a fixed-placement arm. |
+| Silent fallback | A loaded draft can be inactive. An `IQ2_S` file can repack into SF4. | Count proposals and actual kernel launches, inspect tensor types and repeat without the draft. |
+| Different defaults | A template can change IDs. Strata and Tundra also had different cache and threshold defaults. | Compare defaults as products, then freeze rendered IDs, thresholds, KV and chunk in a separate run. |
+| Solo vs aggregate | A copied edit, fresh generation and 24 active slots answer different questions. | Report per-stream speed, aggregate wall rate, TTFT and solved-task time separately (`AG-22`). |
+
+### Pin what actually loaded (Qwen4, 2026-12-28, `AG-26`)
+
+1 RTX 3090, `IQ3_XXS` and DFlash2. The reference compiled with CUDA 12.8.93 but loaded cuBLAS 11. Greedy token 58 changed, which changed the continuation and acceptance. The apparent 247.6 vs 235.2 tok/s result was not a faster engine. Matching the CUDA libraries gave 512/512 IDs and 233.21 vs 233.13 tok/s. Record loaded library paths privately and versions in the comparison.
+
+### Trace and time separately (Nano, 2026-12-28, `AG-27`)
+
+Tundra's `--split-profile` synchronized events per layer. A split MXFP4 round took 123.77 ms without it and 127.1 with it. Keep the instrumented pass out of the speed series. Freeze profiles too: Strata v0.2.43 could rewrite the input text profile as binary on exit even with promotion off. Compare copies before and after each arm.
+
+### Build success is not a silicon test (Tundra, 2026-12-27 to 2026-12-28)
+
+- **Inkling.** The `sm_86` binary could run on `sm_89` while a runtime equality check still chose the large BF16 trunk and disabled DSpark. Separating compact GSQ policy from GEMV selection changes the budget by 2,412 MiB (calc). The `sm_80` and `sm_89` checks were compiler, policy and code-generation checks, not measured A100 or Ada throughput.
+- **Windows.** The Qwen4 launcher dropped `--prefill auto` required for DFlash2, and the wrapper discarded the error. Preserve child stderr and test the packaged command. Nano's 1.0 GiB Windows reserve differs from 0.50 GiB on Linux.
+- **Runtime spills.** The Tundra RTX 3090 profile saw no spill loads or stores over 35,207 launches of 353 kernels, excluding Inkling. A compiler check of new objects covers a different set. Neither result qualifies every possible shape.
+- **Assembly.** A discarded Qwen4 lookup scheduling diagnostic on 2026-12-25 raised a GPU address fault. I rejected that run, including its small timing delta. Retest cleanly before ranking instruction schedules. A zero-spill build does not prove a correct run.
+
 ## What to record with every number
 
 - model, quant, engine and revision, full launch arguments;
 - hardware: cards, power limit, PCIe generation, RAM channels and NUMA mode, Triad before and after;
-- context depth, share of fresh tokens, KV precision, chunk/block size;
+- requested and effective window, filled / restored / fresh / output tokens, K and V by layer type, chunk/block size;
 - placement: experts in VRAM per layer, scratch sizes, free VRAM after start;
 - cache states: prompt cache, expert cache (frozen or live), OS file cache, profile copy;
 - load: content type, language, sampling mode, seed, number of concurrent requests;

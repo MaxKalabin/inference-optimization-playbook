@@ -28,7 +28,7 @@ Layer split, CPU computes misses, live cache `--expert-cache auto`, DFlash2 draf
 ## What worked
 
 - The second card: +31-38% decode. Cards 3 and 4 add only prefill ([05](../playbook/05-multi-gpu.md)).
-- Confidence threshold 0.5 instead of 0.35: +8-15% ([08](../playbook/08-speculative-decoding.md)).
+- Confidence threshold 0.5 instead of 0.35: +8-15% ([08](../playbook/08a-round-cost-and-policy.md)).
 - A Cyrillic draft vocabulary: acceptance on Russian 32% → 54%, 78-81 → 94-101 tok/s, no training.
 - 32 CPU threads instead of 46 on 1 card: 20-60 → ~75 tok/s ([06](../playbook/06-cpu-and-ram.md)).
 - A smaller context window (128K instead of 262K): +3-5% decode, VRAM went to experts.
@@ -46,6 +46,19 @@ Layer split, CPU computes misses, live cache `--expert-cache auto`, DFlash2 draf
 ## Ceilings
 
 At T=1 the model takes its own top token in 79% of positions. The ceiling of any drafter is +20% (Russian +32%, reasoning +14.6%). Reasoning is 55% of the tokens of our answers.
+
+## Tundra v0.1.0, 2026-12-27 (`MG-25`)
+
+[1-4 RTX 3090](README.md) at 300 W, 8-channel DDR4, `UD-IQ4_XS`, 262,144 configured, INT8 KV, automatic expert cache plus host offload, direct NVMe n-gram reads. DFlash2 K=6, confidence 0.5, Cyrillic vocabulary. Median of 3, 16K fresh inputs, 512 greedy outputs. Rates in tok/s.
+
+| Cards | Prose prefill / decode | Code prefill / decode |
+|---|---|---|
+| 1 | 2,477.6 / 97.7 | 2,695.3 / 122.3 |
+| 2 | 2,858.7 / 125.8 | 2,944.6 / 158.8 |
+| 3 | 3,655.8 / 127.8 | 3,764.0 / 164.8 |
+| 4 | 3,729.1 / 127.7 | 3,840.7 / 165.2 |
+
+The [second card](../playbook/05-multi-gpu.md) still bought most of the decode gain. A separate [Tundra v0.2.0](https://github.com/alesha-pro/Tundra/tree/707f71c93) policy check on 1 card kept 32,768 KV positions resident (`PL-33`), restored 167/171 prefix tokens and cut [repeat TTFT](../playbook/11-sessions-and-prompt-cache.md) from 3,044.4 to 88.6 ms. This short repeat is not a filled 256K test. At 38.8K, CPU-offload trials could drift between repeats. Pinned deterministic controls matched all 6 pairs. Freeze scheduling before interpreting a small KV timing difference.
 
 ## Lessons that transfer
 

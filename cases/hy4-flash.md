@@ -33,14 +33,14 @@ The main Maya series uses the AngelSlim Q3_K GGUF, MTP Q3_K, Q8 KV and a 262,144
 | Cards | Prefill | Decode | Where |
 |---|---|---|---|
 | 4 | 262,135 fresh tokens over HTTP at 2,873.5 tok/s, worst of 128 blocks 2,576.10 | 187.67 tok/s over 16 answers of 400 tokens, worst answer 159.35, worst 32-token window at depth 261,632: 132.49 | [15](../playbook/15-quality-and-release-gates.md) |
-| 2 | 846 → 1,225 → 1,588 tok/s at blocks 2,048 / 4,096 / 8,192 | CPU lane 24.6 → 70.4 tok/s on short code. Long agent control: 74.2 tok/s average, 51-87 range, 79.8% VRAM hits | [02](../playbook/02-serving-a-miss.md), [04](../playbook/04-live-expert-cache.md), [07](../playbook/07-prefill.md) |
-| 1 | 57,587 tokens: 415.6 → 1,510.2 tok/s. 261,888 tokens: 420.0 → 1,422.5 | 39.69 → 53.70 tok/s at 57K | [07](../playbook/07-prefill.md) |
+| 2 | 846 → 1,225 → 1,588 tok/s at blocks 2,048 / 4,096 / 8,192 | CPU lane 24.6 → 70.4 tok/s on short code. Long agent control: 74.2 tok/s average, 51-87 range, 79.8% VRAM hits | [02](../playbook/02-serving-a-miss.md), [04](../playbook/04-live-expert-cache.md), [07a](../playbook/07a-prefill-data-movement.md) |
+| 1 | 57,587 tokens: 415.6 → 1,510.2 tok/s. 261,888 tokens: 420.0 → 1,422.5 | 39.69 → 53.70 tok/s at 57K | [07a](../playbook/07a-prefill-data-movement.md) |
 | 1, IQ2 experts + Engram on NVMe | 1,184 tok/s on 49K of code | 54.0 tok/s, service pinned 45.4 GiB of RAM | [09](../playbook/09-quants.md), [12](../playbook/12-loading-and-big-tables.md) |
 
 ## What worked
 
 - A host F32 reference and stage-by-stage parity before any GPU work ([14](../playbook/14-benchmarking-and-traps.md)).
-- One expert load per logical block of up to 57,600 tokens with attention in tiles of 2,048: single-card prefill ×3.4-3.6 for the full build ([07](../playbook/07-prefill.md)).
+- One expert load per logical block of up to 57,600 tokens with attention in tiles of 2,048: single-card prefill ×3.4-3.6 for the full build ([07a](../playbook/07a-prefill-data-movement.md)).
 - Cold experts on the CPU in parallel with hot ones on the GPU ([02](../playbook/02-serving-a-miss.md)).
 - Decode all-reduce as one 8-byte word, prefill exchange through peer DMA ([05](../playbook/05-multi-gpu.md)).
 - A Q8 head estimate with an error bound and an exact recheck ([13](../playbook/13-output-head.md)).

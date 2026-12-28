@@ -1,12 +1,12 @@
 # Several GPUs: layer split, TP, EP and the exchange between cards
 
-Covers Qwen3.8-Flash-Next, GLM-5.3-Flash, DeepSeek V4/V4.1 Flash, MiniMax-M3.1-Flash, Hy4 Flash, Ling-3.2-air, and 280B MoE (2.3 bpw), all on 4x RTX 3090 with PCIe 3.0, P2P on and without NVLink.
+Covers Qwen3.8-Flash-Next, GLM-5.3-Flash, DeepSeek V4/V4.1 Flash, MiniMax-M3.1-Flash, Hy4 Flash, Ling-3.2-air, Hy4.1-Flash, Mistral-5-Nano, Muse-Glimmer and a 280B MoE (2.3 bpw), on 1-4x RTX 3090 with PCIe 3.0, P2P on and without NVLink.
 
 > **Read when:** there are 2 or more cards. **Skip when:** there is 1 card. **Ledger tags:** `#multi-gpu` `#layer-split` `#tp` `#ep`.
 
 ## Layer split (pipeline by layers)
 
-Strata and all our Maya forks for DeepSeek, GLM and MiniMax work this way. Layers are cut into contiguous pieces, the last card holds the head and the drafter. There is 1 hop between cards per token and no all-reduce. The main property for offload: **every card holds its own experts and pulls misses over its own PCIe link**.
+The early Strata and Maya setups for DeepSeek, GLM and MiniMax used this layout. Layers are cut into contiguous pieces, the last card holds the head and the drafter. There is 1 hop between cards per token and no all-reduce. The main property for offload: **every card holds its own experts and pulls misses over its own PCIe link**.
 
 The downside: in decode the cards work strictly in turn. On MiniMax, by nsys, 2 or more cards were busy at the same time 0% of the time. The extra VRAM goes almost entirely to experts.
 
@@ -25,11 +25,11 @@ Idle cards in the pipeline can be used:
 
 - by speculation: DFlash2 on 3+ stages runs as a pipeline, neighbor tokens of the window on different cards ([08](08-speculative-decoding.md));
 - by MTP with 2 parts of the pipeline: the first half of the cards already computes the next position;
-- by expert parallel in prefill ([07](07-prefill.md)).
+- by expert parallel in prefill ([07a](07a-prefill-data-movement.md)).
 
 ### 4-GPU resident stage pipelining bug and fix (Ling-3.2-air, 2026-11-25, `PF-21`)
 
-On 4x RTX 3090 with 100% of Ling-3.2-air's 20,480 experts resident in VRAM, skipping the prefill stage-pipe activation buffer (`pf_pipe_x`) because no host-to-device expert eviction was needed forced `use_stage_pipe = false`. That serialized all 4 GPU stages and made 4 cards slower than 2 cards on 32K prompts (`2,230` vs `2,486 tok/s`). Allocating a dedicated `32 MiB/GPU` `pf_pipe_x` buffer for `ngpu >= 2` regardless of offload restored pipelined `P = 2,048`-token macro-blocks across 4 GPUs: 32K FP16-KV prefill jumped from **`2,230` to `5,439 tok/s`** (`2.44x`, `6.02 s`; `2.14x` faster than 2x 3090's `2,543 tok/s`, [07](07-prefill.md)).
+On 4x RTX 3090 with 100% of Ling-3.2-air's 20,480 experts resident in VRAM, skipping the prefill stage-pipe activation buffer (`pf_pipe_x`) because no host-to-device expert eviction was needed forced `use_stage_pipe = false`. That serialized all 4 GPU stages and made 4 cards slower than 2 cards on 32K prompts (`2,230` vs `2,486 tok/s`). Allocating a dedicated `32 MiB/GPU` `pf_pipe_x` buffer for `ngpu >= 2` regardless of offload restored pipelined `P = 2,048`-token macro-blocks across 4 GPUs: 32K FP16-KV prefill jumped from **`2,230` to `5,439 tok/s`** (`2.44x`, `6.02 s`; `2.14x` faster than 2x 3090's `2,543 tok/s`, [07a](07a-prefill-data-movement.md)).
 
 ## Tensor parallel (TP)
 
@@ -61,6 +61,34 @@ On 4x RTX 3090 over PCIe 3.0 without NVLink (280B MoE at 2.3 bpw), decode and lo
 
 Treat TP=4 as the decode/interactive choice and `--tp 1` layer-pipeline as the long-prefill choice when PCIe 3.0 lacks NVLink.
 
+### Engine-native TP is a choice per pack (Hy4.1-Flash, 2026-12-26, `MG-21..22`)
+
+Layer split hands whole layers to a rank. EP assigns experts and exchanges work. Native TP shards dense and MoE products and the vocabulary head inside the runner, with graph-captured P2P collectives. Probe both directions as in `MG-20`. If the link falls back to host staging, start a new series. Do not call a 1-card offload path TP.
+
+[Hy4.1](../cases/hy4.1-flash.md), 300 W per RTX 3090, PCIe 3.0, NVMe Engram, DFly2.1 Q8_0 K=7 plus suffix. Compare Strata `760b98a60` with the native build `da2b0576b`, not with the earlier Hy4 model. Rates are tok/s, EP -> native. The builds changed scheduling too.
+
+| Pack / ranks | 32K prefill | 256K prefill | 129 -> 128 decode | 256K decode |
+|---|---|---|---|---|
+| XS / 2 | 1,182.08 -> 1,035.09 | 1,071.77 -> 859.72 | 128.81 -> 132.59 | 138.81 -> 120.05 |
+| XS / 4 | 1,970.79 -> 1,838.02 | 1,860.02 -> 1,337.27 | 115.01 -> 152.40 | 159.99 -> 91.65 |
+| S / 2 | 1,104.69 -> 1,052.02 | 1,003.14 -> 958.19 | 94.94 -> 91.20 | 53.91 -> 49.50 |
+| Q3_K / 4 | 1,069.65 -> 2,096.39 | 951.77 -> 1,744.22 | 85.70 -> 124.95 | 117.15 -> 172.54 |
+
+The 40.57 GiB XS trunk already fit on 2 cards. The 85.69 GiB Q3_K trunk had 0 CPU picks on 4 native ranks, 81/100 accepted and a worst 32-token window of 128.11 tok/s. Keep EP for the deep XS workload, test TP first for resident Q3_K. The EP checks matched 97/97 IDs across widths, not across engines. The paired record does not give per-rank peaks or client TTFT. Do not derive either from trunk size or prompt rate.
+
+The offloaded DeepSeek result (`MG-04`), partial Hy4 win (`MG-06`) and resident 280B decode win (`MG-19`) are different controls. Even the 280B winner lost prefill (`PF-22`). Price exposed exchanges per step, then per chunk.
+
+### Separate the residency transition (Mistral-5-Nano, 2026-12-18, `MG-23..24`)
+
+On [Nano](../cases/mistral-5-nano.md) Strata `1654c3e0c`, warm p2048 MTP-3 rose from 73.50 to 140.11 to 177.88 tok/s on 1/2/3 cards. Capping 3 cards at 11 GiB each restored misses and cut that to 126.43. Restore slots before blaming the third link.
+
+In a separate resident TP4 build (`6f2cbef58`), replicating the shared expert cut trunk reductions from 72 to 44. A 2-hop P2P butterfly, reduce-scatter/all-gather, Q6 dense matrices and full-step graphs changed together. At p2048, historical BF16 layer split -> new build gave ~800 -> 5,418.9 prefill and ~62.9 -> 213.69 plain decode. MTP-3 reached 296.66 tok/s. Peak with MTP was 17,439 / 17,324 / 16,799 / 16,799 MiB. Plain vs MTP matched 2,448/2,448 IDs. Different warmups and arithmetic make this an engine comparison, not a TP multiplier.
+
+### Stop adding ranks when the target stops moving (December 2026)
+
+- **Flash-Next (`MG-25`).** Tundra v0.1.0, `UD-IQ4_XS`, RAM offload, 16K fresh code, DFlash2. On 1/2/3/4 cards decode was 122.3 / 158.8 / 164.8 / 165.2 tok/s. Two cards delivered 96% of the 4-card rate (calc). The [prefill curve](../cases/qwen3.8-flash-next.md) still favored 4.
+- **Muse (`MG-26`).** Strata packed INT4, DFlash2, 9,216-token retrieval, 1 card A8 -> 4 ranks mixed BF16: TTFT 5.558 -> 3.411 s, decode 267.58 -> 486.41 tok/s. Changing projection inputs avoided reductions and rescued code generation ([09](09-quants.md)). This is a single request, not batch throughput.
+
 ## Expert parallel (EP)
 
 | Where | Result | Why |
@@ -68,7 +96,7 @@ Treat TP=4 as the decode/interactive choice and `--tp 1` layer-pipeline as the l
 | llama.cpp, DeepSeek V4 fully in VRAM | prefill +20.9%, decode -34% | +345 µs per MoE layer: host sync, the launch ladder of 4 subgraphs, imbalance. The all-reduce itself is 28-36 µs |
 | Maya, DeepSeek with offload, prefill only (our patch) | re-read of 1.5K -42%, 4K -9 to -13%, turns -13.6% | while the owner card computes its layers, the 3 other cards pull part of its cold experts from RAM over their own links and compute them |
 
-Details on EP in prefill are in [07](07-prefill.md).
+Details on EP in prefill are in [07a](07a-prefill-data-movement.md).
 
 ## The exchange between GPUs in TP (Hy4 Flash)
 

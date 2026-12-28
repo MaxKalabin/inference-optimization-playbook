@@ -1,6 +1,6 @@
 # Loading, page cache, THP and big tables on NVMe
 
-Covers Qwen3.8-Flash-Next (Strata), GLM-5.3-Flash, DeepSeek V4.1 Flash (Maya), Hy4 Flash, Ling-3.2-air (`maya-ling`).
+Covers Qwen3.8-Flash-Next (Strata), GLM-5.3-Flash, DeepSeek V4.1 Flash (Maya), Hy4 Flash, Ling-3.2-air, Hy4.1-Flash and the Tundra vision paths.
 
 > **Read when:** the service starts slowly, system RAM is the limit because of one big table or NVMe expert streaming, or a side component such as a vision tower crowds out KV and experts. **Skip when:** loading, RAM and component VRAM are fine. **Ledger tags:** `#load` `#big-table` `#ram`.
 
@@ -11,6 +11,12 @@ Covers Qwen3.8-Flash-Next (Strata), GLM-5.3-Flash, DeepSeek V4.1 Flash (Maya), H
 - **THP and compaction.** With RAM full, a copy of ~96 GB of experts hung in kernel compaction. A Strata start once hung for 12 minutes. On Hy4, with RAM full of file cache, requesting transparent huge pages for the expert storage stretched loading to more than 10 minutes, and the mode was turned off. A working trick: disable THP for the process during the copy (`prctl PR_SET_THP_DISABLE`), or better, enable it only for the duration of the copy. On 503 GiB a copy of 175.8 GB with THP took 79 s, 99.6% of copies on 2 MB pages, decode +1.6-3.8%.
 - **No swap means watch the neighbors.** Strata with ~57 GB in RAM plus a text encoder on the CPU and a music tagging job left 4 GB of free memory. A request of 33.6K took 262 s to read and the engine crashed.
 - **mlock of large volumes** runs into `ulimit -l`.
+
+### Check startup before shrinking weights (Qwen4, 2026-12-28, `AG-20`)
+
+A global constructor in the unified Tundra binary selected eager CUDA module loading before the model was chosen. Moving it into the Hy4 runners restored lazy loading for Qwen4 `IQ3_XXS`. On 1 RTX 3090 free VRAM went 5,522 -> 5,842 MiB and peak 18,746 -> 18,432 MiB, with 512/512 matching IDs. Compare the unified and standalone entry points, not just the allocator.
+
+For changing a small part of an already loaded model, see the [CPU page-remapping test](10-pruning-and-merging.md) (`AG-24`). Its switch time does not include reloading the base model.
 
 ## n-gram tables: RAM, page cache or NVMe
 
@@ -52,6 +58,22 @@ Several of these models carry a large n-gram embedding table next to the weights
 - 1x RTX 3090 at full 262,144 context + image: GPU 0 used 22.37 / 23.56 GiB VRAM (6,200 expert slots preserved, 0.00 GiB permanent vision VRAM, 224.4 ms encode) and produced 100% verbatim receipt OCR.
 
 **Transfer.** Use lent-VRAM block streaming whenever an occasional side component (vision encoder, audio encoder) does not run every decode step and fits one transformer block inside the GPU pool tail, with host copies ready to restore evicted expert slots.
+
+### Placement is a separate gate from image quality (Tundra, 2026-12-28, `AG-21`)
+
+| Model | What was checked | Decision |
+|---|---|---|
+| Qwen4, 1 RTX 3090 | 49 x 2,048, CPU 405-409 ms vs GPU 8-23 ms, cosine 0.999988 | CPU tower used 0 MiB of permanent GPU storage. Position buffers still cost 0.1-3.0 MiB. |
+| Nano | Embedded 276-tensor BF16 Pixtral loads on first image | Auto selects GPU 0 with at least 5 GiB free, CPU otherwise. Time the first image separately. |
+| Muse-Glimmer | CPU reference matched Transformers on 1,244,672/1,244,672 values | This checks encoder output, not image grounding in a reply. |
+| Inkling 2 Mini | GPU path read the 422-tensor projector | Check the interleaved RGB layout, then text-only decode. |
+| Hy4.1 | GPU 224 x 224 color checks, CPU 128 x 128 in 5.19 s | Different sizes, no latency ratio. |
+
+Test the no-flag route, forced CPU and GPU, on-demand load and the disabled path. Record persistent bytes, first-image peak, slots temporarily displaced and restored, and remaining window. Run [application checks](15-quality-and-release-gates.md) after the image. Do not infer free context from a zero-resident tower.
+
+### Hy4.1, December 2026 (`AG-08`)
+
+On Maya-S, reading the Engram rows with direct NVMe I/O cut host RSS from 112.568 to 53.767 GiB. That saves host memory, not GPU memory. It is a different workload from cold streaming of entire experts below.
 
 ## Cold-cache cgroup v2 NVMe expert streaming: buffered vs O_DIRECT (Ling-3.2-air, 2026-11-25)
 

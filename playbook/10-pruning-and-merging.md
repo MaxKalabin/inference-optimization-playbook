@@ -1,8 +1,8 @@
-# Pruning and merging experts (REAP, REAM, masking)
+# Pruning, merging and changing the computation graph
 
-Covers GLM-5.3-Flash, Qwen3.6-35B-A3B, Laguna S 2.1 117B, MiniMax-M3.1-Flash, Qwen3.8-27B.
+Covers GLM-5.3-Flash, Qwen3.6-35B-A3B, Laguna S 2.1 117B, MiniMax-M3.1-Flash, Qwen3.8-27B, Inkling, Qwen4, Qwen3-8B and Muse-Glimmer.
 
-> **Read when:** someone proposes to drop, mask or merge experts. **Skip when:** the model fits in RAM + VRAM and the goal is speed. **Ledger tags:** `#pruning`.
+> **Read when:** a change drops experts, repeats layers, swaps task weights or steers reasoning. **Skip when:** only storage precision changes (see [09](09-quants.md)). **Ledger tags:** `#pruning` `#looped` `#quality-risk`.
 
 The question that always comes up: if VRAM is short, why not drop the cold experts?
 
@@ -31,6 +31,38 @@ The question that always comes up: if VRAM is short, why not drop the cold exper
 - Naive cuts (by "not in VRAM" or by frequency) break quality harder than losing a bit.
 - REAP vs fewer bits: lost once (Laguna, a general task set), won once (Qwen3.6, code only). On wide MoEs and a narrow task you can remove half of the experts almost for free, but test on every domain that will be in the work ([03](03-expert-profile-and-placement.md): vision experts).
 - **Our default recommendation: when VRAM is short, keep all experts in RAM and change the bits. Consider pruning only for a narrow task and with a check on every domain.** If RAM is enough, offload is almost always cheaper in quality.
+
+## What changes besides the file size? (December 2026)
+
+### Count logical visits before adding a loop
+
+[Inkling](../cases/inkling-2-mini.md) is native: 24 physical layers, the middle 12 visited 3 times, 48 visits, separate global and sliding states. Placement depends on visits per byte (`MS-13`), not just physical layer count. Forcing 16 of Qwen4's 40 layers through 3 passes would mean 72 visits, including 54 recurrent and 18 sparse visits (calc). That is not a measured speedup. Compare a normal pass, repeat with and without carried state, and a normal pass with an equal compute budget. Keep state per visit and score completion, not just depth.
+
+### Qwen4 task cartridges, B200, 2026-12-28 (`QP-32..33`)
+
+Keep the full low-bit model as the alternative. I scored greedy generations with MTP off and 16,384 slots. Agent score is the equal mean of tools, code and repair. These are practical alternatives, not matched bytes or runtimes.
+
+| Representation | Agent score | Executable scenes /16 |
+|---|---|---|
+| Full UD-IQ2_XXS | 85.0% | 5 |
+| Full UD-IQ1_S | 85.6% | 5 |
+| 64 whole experts, Q4_K union | 20.6% | 0 |
+| 25% channels, Q4_K union | 32.2% | 0 |
+| 25% channels, Q4_K mixed | 59.4% | 0 |
+
+All 27 compact variants missed the scene gate. Mixed donors helped repair, but donor count changed too. The transposed channel path expanded to BF16 before GEMM. Its fixed-stream replay is not packed serving speed. I would not build the kernel until quality beats the full low-bit control.
+
+After 28 distillation updates, dev KL on the 64-expert model went 4.00157 -> 3.84388 -> 4.02150 after Q4_K repack. The channel path gave 2.38833 -> 2.22306 -> 2.39103. Even a no-training repack changed over 83% of the last 12 layers' down blocks. Test the shipped pack and keep a no-op repack control. Try a separate adapter before folding it again.
+
+### Muse-Glimmer, B200 only, 2026-12-27 to 2026-12-28
+
+- **Depth (`QP-34`).** Removing 12 of 39 sliding layers, healing and quantizing to INT4 gave KL 0.348126 vs 0.891628 for a protected hybrid at equal text payload (12.002 GiB, calc). Both missed the BF16 reference. Timing used dense BF16 after dequantization. It cannot establish packed throughput. Retest only after quality recovery.
+- **Specialists (`QP-40`).** BF16 rank-32 adapters, greedy low effort: mean tokens 458.2 base, 1,935.0 math, 1,703.8 code, 524.4 concise. Forward specialists suppressed termination. Merging amplified aligned changes. Retry with matched update norms and a grader that rejects unfinished reasoning.
+- **Reasoning length (`QP-35`).** vLLM 0.36.0, 380 sampled requests per arm at `xhigh`, cap 32,768. Weights were unpacked to BF16. An additive direction only in the reasoning channel after 1,024 tokens cut Q4_K_M mean length 4,623 -> 2,514. Macro 94.3 -> 94.6% had an interval spanning zero. On `IQ2_XS` macro fell 93.4 -> 91.3% and AIME 90.8 -> 80.8%. Mean KL 0.191 missed the planned 0.08 limit. Not a default or a packed latency result. Repeat on math with lower strength, fixed budgets and full generation.
+
+### Change weights without another matmul (Qwen3-8B, December 2026, `AG-24`)
+
+On EPYC 7642, BF16 CPU, page-mapped adapters over 8 layers took 54.963 ms to attach, 38.244 to switch and 23.522 to restore. Restored logits matched exactly. Held-out SQL / math scored 83.3 / 95.8% vs 91.7 / 100% for rank-8 LoRA. The CPU used 4 KiB pages. RTX 3090 VMM granularity was 2 MiB. Retest a coarser trained layout rather than quoting a GPU gain.
 
 ## Transfer checklist
 

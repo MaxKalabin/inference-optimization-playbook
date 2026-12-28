@@ -28,8 +28,8 @@ Layer split, CPU lane for misses, live cache with decaying counters (half-life ~
 - A live cache. On this model it is the main mechanism, the static profile is close to random ([04](../playbook/04-live-expert-cache.md)).
 - Removing the PCIe stream of misses in decode: an expert takes 1.4-1.5 ms to copy, a full layer takes 0.4-0.7 ms ([02](../playbook/02-serving-a-miss.md)).
 - Splitting CPU lane work by dot products instead of rows: +16-23% in speculation windows ([06](../playbook/06-cpu-and-ram.md)).
-- Gathering K/V into VRAM once per chunk plus an LRU pool in decode: the attention kernel had been reading the same host RAM blocks 73-383 times per chunk ([07](../playbook/07-prefill.md)).
-- A cost-based window policy for the drafter: +3-13% ([08](../playbook/08-speculative-decoding.md)).
+- Gathering K/V into VRAM once per chunk plus an LRU pool in decode: the attention kernel had been reading the same host RAM blocks 73-383 times per chunk ([07a](../playbook/07a-prefill-data-movement.md)).
+- A cost-based window policy for the drafter: +3-13% ([08a](../playbook/08a-round-cost-and-policy.md)).
 
 ## What did not
 

@@ -4,7 +4,7 @@ Measured on December 6, 2026 on one RTX 3090 (Ampere `sm_86`, 24 GB VRAM, 300 W,
 
 Tags: `#in-vram #1gpu #prefill #decode #quant #kernel #drafter #kv #batch #long-context #quality-risk`
 
-Two engines were tuned on the same model and hardware:
+On December 6, 2 engines were tuned on the same model and hardware:
 
 1. **Strata** (`alesha-pro/Strata`, commit `6328e2f1e`): production solo + continuous batching + 256K INT8 KV + DFlash 2 + CPU vision (`0 MiB` VRAM).
 2. **Project Maya (`qwen4moe`)** (`mw00/project-maya`, PR `#1579`, merged): clean-room Ampere (`sm_86`) prefill and decode pass from `main` (`2d09df1a`), plus a separate experimental `dp4a` / broad-Q8 decode branch (`sm86/decode-v2-dp4a-moe`, kept out of `main`).
@@ -21,9 +21,9 @@ Two engines were tuned on the same model and hardware:
 
 | Experiment | Result | Pointer |
 |---|---|---|
-| Non-uniform `GSQ-RCO-IQ3_XXS` (14.03 GB) vs `UD-Q4_K_XL` (23.0 GB) | Better PPL (`8.369` vs `8.538`) and ~9 GB free for 256K INT8 KV + 213 MiB DFlash 2 + CPU vision (`0.59 s`, `0 MiB` VRAM). Single-stream decode: 265 prose, 298 code, 409 JSON, 981 JSON edit, 1,004 tok/s agentic edit (264-952 at 256K). Continuous batching: 506 tok/s (16 slots, INT8 KV) / 550 tok/s (24 slots) on 1 card; 1,026 tok/s on 2 cards (1,072 on `UD-IQ4_XS`) | [Quants](../playbook/09-quants.md), [Speculation](../playbook/08-speculative-decoding.md) |
-| 5 fused INT8 TC prefill down kernels (`IQ2_XXS/IQ2_XS/IQ2_S/IQ3_XXS/IQ3_S`) + chunk `1024` | Fuses 39/40 layers (dequant time at 2K dropped `502 -> 23 ms`). Isolated 256K full stack: `pp2048` `1,497 -> 2,992`, `pp8192` `1,857 -> 4,594`, `pp16384` `1,923 -> 4,815 tok/s`, full 261,632-token prompt `3,447 tok/s` (`4,786 MiB` free). Live service (`--prefill 1024`): `pp2048` `1,630 -> 4,069 tok/s`, `pp8192` `2,248 -> 5,021 tok/s`. Kernel cosine `1.000000000000` (rel L2 `~8e-8`), 66/66 greedy match. Tradeoff: fixed-continuation edit decode dipped `-4.4%` (`729 -> 698 tok/s`, 242/302 vs 244/298 DFlash 2 acceptance; code `+1.8%`, prose `-0.2%`) | [Prefill](../playbook/07-prefill.md), [Quality](../playbook/15-quality-and-release-gates.md) |
-| `cp.async`-staged down loads inside fused `IQ3_S` TC prefill (128-row tile) | Rejected: direct loads `2.128 / 2.245 ms` vs staged `2.063 / 2.289 ms` at 512 / 1,024 tokens. Kept direct loads and 64-row production tile (`78,080 B` max SMEM on `IQ2_S`) | [Prefill](../playbook/07-prefill.md) |
+| Non-uniform `GSQ-RCO-IQ3_XXS` (14.03 GB) vs `UD-Q4_K_XL` (23.0 GB) | Better PPL (`8.369` vs `8.538`) and ~9 GB free for 256K INT8 KV + 213 MiB DFlash 2 + CPU vision (`0.59 s`, `0 MiB` VRAM). Single-stream decode: 265 prose, 298 code, 409 JSON, 981 JSON edit, 1,004 tok/s agentic edit (264-952 at 256K). Continuous batching: 506 tok/s (16 slots, INT8 KV) / 550 tok/s (24 slots) on 1 card; 1,026 tok/s on 2 cards (1,072 on `UD-IQ4_XS`) | [Quants](../playbook/09-quants.md), [Speculation](../playbook/08b-verify-and-rollback.md) |
+| 5 fused INT8 TC prefill down kernels (`IQ2_XXS/IQ2_XS/IQ2_S/IQ3_XXS/IQ3_S`) + chunk `1024` | Fuses 39/40 layers (dequant time at 2K dropped `502 -> 23 ms`). Isolated 256K full stack: `pp2048` `1,497 -> 2,992`, `pp8192` `1,857 -> 4,594`, `pp16384` `1,923 -> 4,815 tok/s`, full 261,632-token prompt `3,447 tok/s` (`4,786 MiB` free). Live service (`--prefill 1024`): `pp2048` `1,630 -> 4,069 tok/s`, `pp8192` `2,248 -> 5,021 tok/s`. Kernel cosine `1.000000000000` (rel L2 `~8e-8`), 66/66 greedy match. Tradeoff: fixed-continuation edit decode dipped `-4.4%` (`729 -> 698 tok/s`, 242/302 vs 244/298 DFlash 2 acceptance; code `+1.8%`, prose `-0.2%`) | [Prefill](../playbook/07b-prefill-kernels.md), [Quality](../playbook/15-quality-and-release-gates.md) |
+| `cp.async`-staged down loads inside fused `IQ3_S` TC prefill (128-row tile) | Rejected: direct loads `2.128 / 2.245 ms` vs staged `2.063 / 2.289 ms` at 512 / 1,024 tokens. Kept direct loads and 64-row production tile (`78,080 B` max SMEM on `IQ2_S`) | [Prefill](../playbook/07b-prefill-kernels.md) |
 
 ## Project Maya (`qwen4moe`, PR #1579): clean-room Ampere prefill and decode
 
@@ -63,3 +63,25 @@ Decode gains came from fast `sm_86` routed gate/up (`3.52 -> 1.21 ms/tok`), GDN 
 - **Broad single-plane Q8 decode (`MAYA_Q4_GPU_DECODE_Q8=1`):** lifted `p2048` plain/MTP (`115.3 / 120.5` UD, `123.5 / 163.7` GSQ), but added `0.10-0.19 ms/tok` activation-quant overhead and raised 2K 200-row mean KL vs FP32 repeatable to `0.18572` (UD) and `0.21729` (GSQ), failing the `< 0.01` 2K KL gate (short-24 KL stayed `0.00367` / `0.00333`, showing why short-prompt KL checks miss 2K GDN+QSA drift).
 
 Engines: [Strata fork](https://github.com/alesha-pro/Strata) (`6328e2f1e`), [Upstream Maya PR #1579](https://github.com/mw00/project-maya/pull/1579).
+
+## December 2026: Tundra and independent controls
+
+The December 6 results above used their own builds and workloads. [Tundra](https://github.com/alesha-pro/Tundra/tree/707f71c93) started from Strata v0.2.43 and reused selected Maya kernels. Its shared placement, parallel and draft paths changed together. I checked controls inside a build before comparing releases.
+
+### Tundra, 2026-12-27 to 2026-12-28
+
+`GSQ-RCO-IQ3_XXS`, 10,240 resident experts, 1 RTX 3090 at 300 W. In the short reference panel (median of 4, 36 input -> 256 output for decode), DFlash2 `Q4_0` off -> on took prose 187.5 -> 239.7 and code 189.0 -> 358.8 tok/s. The separate p2048 rate fell from 3,713 to 3,098. Choose by request mix.
+
+| Experiment | Result | Pointer |
+|---|---|---|
+| Strata v0.2.43 vs Tundra v0.2.0, 300 W, Q8 KV, 6 proposals, threshold 0.35 | At 38,800 input: 6,425.89 vs 6,436.27 prefill and 223.87 vs 223.09 greedy decode. At 200,000: 5,015.99 vs 5,027.48 and 185.35 vs 184.88 tok/s. No general greedy win. | [Depth and acceptance](../playbook/08-speculative-decoding.md) |
+| Same release pair, sampling / repetition penalty | At 38,800: 198.79 -> 215.56 / 188.70 -> 206.05 tok/s. A separate launch trace found the redundant head pass. | [HD-05](../playbook/13-output-head.md) |
+| Profile order with 7,240 MiB expert budget | Calibrated ranks unblocked swaps. The 12 GiB target was a capped 3090, not a smaller GPU. | [PL-26](../playbook/03-expert-profile-and-placement.md) |
+| 247,510-token follow-up | 247,495 restored. Do not mix this with the private 247,514-token budget wrap-up. | [AG-16..17](../playbook/11-sessions-and-prompt-cache.md) |
+| FP16, Q8 and Q4 KV | The single-run ordering changed between 38.8K and 256K. | [QP-23](../playbook/16-long-context-and-kv-quantization.md) |
+
+### What I would retest first
+
+- **Workspace:** REXL3 v0.1.4 SAGE 3.89 bpw reached 197,857 real input tokens with BF16 KV after reducing the reserve (`PL-30`). The [draft comparison](../playbook/08a-round-cost-and-policy.md) used a 32K window.
+- **Kernel selection:** `llm.asm`, `IQ3_S`, FP16 KV. Check [cold integer MMA prefill](../playbook/07b-prefill-kernels.md) before tuning verify. On 1 card at 300 W the separate 5-trial, 128-output series reached 243.89 code, 276.46 prose and 211.60 long tok/s. Zero ULP on the tested rows was against the same target with drafting off, not llama.cpp. The 350 W series used 256 outputs.
+- **Quality:** The [warm prefetch port](../playbook/04-live-expert-cache.md) failed greedy parity. On B200, [group allocation](../playbook/09-quants.md) and [cartridges](../playbook/10-pruning-and-merging.md) lost to full low-bit controls. For coding, compare [solved-task time](minicpm5.md), not just decoder speed.

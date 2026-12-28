@@ -28,7 +28,7 @@ Runs on Maya (a Strata fork for DeepSeek) with our patches, on the rig in [READM
 
 - CPU lane instead of the PCIe stream in decode: +17% on 2-channel RAM ([02](../playbook/02-serving-a-miss.md)).
 - PDEP fix on Zen 2: one cold expert 1.6 → 0.44 ms.
-- DMA from pinned copies for all formats, layer skip on the prompt, auto chunk: prefill 32K 430 → 2,199 tok/s ([07](../playbook/07-prefill.md)).
+- DMA from pinned copies for all formats, layer skip on the prompt, auto chunk: prefill 32K 430 → 2,199 tok/s ([07a](../playbook/07a-prefill-data-movement.md)).
 - EP in prefill over idle PCIe links: re-read of 1.5K -42%.
 - RAM copies of borrowed experts plus incremental prompt prep: turns -14.7% ([11](../playbook/11-sessions-and-prompt-cache.md)).
 - A service profile accumulated on real agent work: 86% coverage vs 68% for stock ([03](../playbook/03-expert-profile-and-placement.md)).
@@ -48,6 +48,12 @@ Runs on Maya (a Strata fork for DeepSeek) with our patches, on the rig in [READM
 ## What the live session showed
 
 295 turns, context up to 279K: generation 77% of time, reading 23%. Median of new prompt tokens per turn: 243. 4 reads from scratch took 24% of all reading ([11](../playbook/11-sessions-and-prompt-cache.md)).
+
+## December 2026: keep the measured revision separate
+
+The latest measured reference listed in [Tundra v0.2.0](https://github.com/alesha-pro/Tundra/tree/707f71c93) docs is the earlier `v1.1.26-opt1` build on the revision 1017 XS pack, 4 RTX 3090 in layer split, 16 CPU threads, NVMe Engram, vision enabled, 256K configured. Median of 3 runs, 32,768 uncached input and 512 greedy output: 2,642.2 prefill and 57.2 decode tok/s. This is not a live Tundra v0.2.0 benchmark or a Tundra vs Strata comparison.
+
+Tundra's format checks cover window, compressed KV and index separately. Explicit Q4 changes only the default window representation. The disk cache key includes the format. These are implementation checks, not an end-to-end measurement of revision 1214 or a [KV speed comparison](../playbook/16-long-context-and-kv-quantization.md).
 
 ## Lessons that transfer
 

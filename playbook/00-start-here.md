@@ -1,6 +1,6 @@
 # Start here: the map
 
-This playbook is a record of experiments on 8 models. They behaved differently: a static hot set that worked on one model was no better than random on another, and the cheapest way to serve a miss flipped between models on the same hardware. So this is a map, and the first job is to find where you are on it.
+This map covers 226 hypotheses across 12 model cases and 16 mechanism chapters. The models behaved differently: a static hot set that worked on one model was no better than random on another, and the cheapest way to serve a miss flipped between models on the same hardware. Start with the conditions, not the largest speedup.
 
 For every trick the chapters say what the problem was, what changed, what the control showed, and when the test is worth repeating. The numbers belong to a specific model, engine and rig ([cases/README.md](../cases/README.md)). For transfer, what matters most is being able to reproduce the original bottleneck on your setup.
 
@@ -18,15 +18,15 @@ There is no fixed order of chapters. 2 different models will take 2 different ro
 
 ### Does the model fit in VRAM at a quant you accept?
 
-Compare the tensor sizes with VRAM minus KV, buffers and the drafter.
+Compare actual tensor sizes with VRAM minus KV at the [filled depth](16-long-context-and-kv-quantization.md), workspace, drafter, projector and snapshots. A short request in a large configured window is a short test.
 
-- **It fits on 1 card** (`#in-vram #1gpu`). There are no misses, the time is the constant part. Go to resident kernel fusion ([03](03-expert-profile-and-placement.md)), prefill kernels ([07](07-prefill.md)), the drafter ([08](08-speculative-decoding.md)), quants ([09](09-quants.md)), the output head ([13](13-output-head.md)) and sessions ([11](11-sessions-and-prompt-cache.md)). Closest cases: Inkling 2 Mini and Qwen4-35B-A3B.
-- **It fits across several cards** (`#in-vram #multi-gpu`). Tensor parallel first, then the exchange between cards ([05](05-multi-gpu.md)), then the drafter. Closest case: GLM-5.3-Flash at 2.05 bpw.
+- **It fits on 1 card** (`#in-vram #1gpu`). There are no misses, the time is the constant part. Go to resident kernel fusion ([03](03-expert-profile-and-placement.md)), prefill kernels ([07b](07b-prefill-kernels.md)), the drafter ([08](08-speculative-decoding.md)), quants ([09](09-quants.md)), the output head ([13](13-output-head.md)) and sessions ([11](11-sessions-and-prompt-cache.md)). Closest cases: Inkling 2 Mini and Qwen4-35B-A3B.
+- **It fits across several cards** (`#in-vram #multi-gpu`). Tensor parallel first, then the exchange between cards ([05](05-multi-gpu.md)), then the drafter. Compare EP at the first resident width too: [Hy4.1](../cases/hy4.1-flash.md) flipped by pack.
 - **It does not fit** (`#offload`). Part of the experts go to RAM. Continue with the next question.
 
 ### Which term of token time is larger: the constant part or the misses?
 
-Fit `time = a + b × misses` from 2-3 runs with different VRAM budgets for experts ([01](01-cost-model.md), [tools/fit_cost.py](../tools/fit_cost.py)).
+Fit `time = a + b × misses` from 3 or more runs with different VRAM budgets for experts ([01](01-cost-model.md), [tools/fit_cost.py](../tools/fit_cost.py)).
 
 - **Misses dominate.** The next 2 questions (skew, and who serves a miss) decide what to do, and the quant ([09](09-quants.md)) decides how many experts fit.
 - **The constant part dominates.** Stop moving experts around. On DeepSeek, once the CPU part was ~10% of a round, 10 GB more VRAM for experts gave about +1.8% (calc). Work on kernels, the exchange between cards ([05](05-multi-gpu.md)) and the drafter ([08](08-speculative-decoding.md)).
@@ -47,11 +47,11 @@ Time 1 expert on the CPU under load, 1 expert copy over the bus and 1 full decod
 
 ### How many cards, and in which mode?
 
-Count the cards that improve decode on your load, then compare layer split with tensor parallel ([05](05-multi-gpu.md)). On Qwen the third and fourth card added only prefill. Under PCIe 3.0 without NVLink on a 280B 2.3 bpw MoE, TP=4 still won decode (1.35x) while `--tp 1` layer-pipeline won long prefill (2.0-2.5x).
+Count the cards that improve decode on your load, then compare layer split with tensor parallel ([05](05-multi-gpu.md)). On Flash-Next the third and fourth cards mainly helped prefill. Under PCIe 3.0 without NVLink on a 280B 2.3 bpw MoE, TP=4 still won decode (1.35x) while `--tp 1` layer-pipeline won long prefill (2.0-2.5x).
 
 ### What does the user feel as slow?
 
-- **Generation.** The questions above, then the drafter ([08](08-speculative-decoding.md)).
+- **Generation.** If only deep decode slows, check [live KV and slots](16-long-context-and-kv-quantization.md). If acceptance falls, separate [round count and cost](08-speculative-decoding.md).
 - **The first read of a long input.** Prefill ([07](07-prefill.md)).
 - **Every turn of an agent.** Log a real session first: how much is generation, how much is re-read, what invalidates the prefix ([11](11-sessions-and-prompt-cache.md)). Then the re-read part of [07](07-prefill.md).
 - **Service start.** Loading and page cache ([12](12-loading-and-big-tables.md)).
@@ -75,6 +75,7 @@ Benchmark by [14](14-benchmarking-and-traps.md), gate quality by [15](15-quality
 | Several cards are lightly loaded and the generation step is long | Exchange time, message size, wait for the last card | [05 Multi-GPU](05-multi-gpu.md) |
 | Decode got slower after a RAM or BIOS change | Triad by thread count, NUMA layout, DIMM temperature | [06 CPU and RAM](06-cpu-and-ram.md) |
 | On a long input the GPU loads the same MoE weights again and again | Bytes CPU→GPU per fresh token and copy time outside compute | [07 Prefill](07-prefill.md) |
+| The model fits at startup but gets slower or runs out of VRAM | Filled positions, KV slope, host spill and lost expert slots per card | [16 Long context and KV](16-long-context-and-kv-quantization.md) |
 | The drafter guesses tokens but the answer is slow | Accepted tokens and milliseconds of the *full* step | [08 Speculative decoding](08-speculative-decoding.md) |
 | You are choosing between quants | Experts in VRAM per quant, KL on one panel, a control permutation | [09 Quants](09-quants.md) |
 | You want to drop cold experts | REAP score, quality on every domain, the full model at fewer bits | [10 Pruning](10-pruning-and-merging.md) |
@@ -92,7 +93,9 @@ Have an idea already? Check the [hypothesis ledger](../ledger/hypotheses.md) fir
 
 Prefill is processing the known input, decode is generating the continuation. TTFT is the time from sending the request to the first token at the client. The KV cache stores intermediate keys and values of attention. The prefix cache reuses the state of the common part of a request. The expert cache holds weights, the Engram row cache holds table data. These caches have different keys, memory budgets and hit criteria. "Verify" is the step where the target model checks the drafter's proposals. Full list: [glossary](../glossary.md).
 
-Evidence labels: a number with no label is a real run on our rig. (sim) is a simulator on real traces, (calc) is a calculation, (micro) is a microbenchmark of one operation, (ext) is someone else's number.
+Log requested and effective window, filled and fresh input, restored tokens and output room. Report solo and aggregate rates separately. A VRAM cap on the rig is not a physical card of that size.
+
+Evidence labels: a number with no label is a real run on our rig unless another device is named. (sim) is a simulator on real traces, (calc) is a calculation, (micro) is a microbenchmark of one operation, (ext) is someone else's number, (1 run) was not repeated.
 
 ## 15 findings
 
@@ -104,7 +107,7 @@ From 4 months with DeepSeek V4.1 Flash, Qwen3.8-Flash-Next, GLM-5.3-Flash and Mi
 4. **Static plus a live cache beats either one alone.** The profile sets the starting placement, the live cache with decay adapts it to the current request. On DeepSeek the live cache catches up in 1-2 requests, so a separate "profile refresh for the task" gave us nothing.
 5. **A decode miss is more often cheaper to compute on the CPU in RAM than to move over PCIe.** On DeepSeek and MiniMax the CPU path won already on 2-channel RAM (+17% on DeepSeek, on MiniMax the PCIe stream was removed). On GLM in Maya on the same memory PCIe won. The real cost of a CPU expert in the specific build and the design of the PCIe path decide, not the channel count by itself. In prefill it is the opposite: cold experts go to the GPU by DMA.
 6. **Pinning CPU threads to "near" cores did not help** (-10 to +3%, on 4 channels). What helped: interleaving over all channels at once and NUMA-aware copies. 8 channels instead of 4 gave DeepSeek +20% decode on a short test.
-7. **Speculative decoding is the best single lever**: +44-46% (DFlash2 on Qwen Flash-Next), 1.2-1.4× (DSpark on DeepSeek, old build). But the gain is smaller than on a dense model in VRAM (2.75-3.6× there): every row of the verify window wakes its own cold experts. On models with weak skew a long window gives almost nothing. Short speculation works there (GLM, MTP length 1: +17%).
+7. **Speculative decoding gave the largest gains in these offload tests**: +44-46% (DFlash2 on Qwen Flash-Next), 1.2-1.4× (DSpark on DeepSeek, old build). But the gain is smaller than on a dense model in VRAM (2.75-3.6× there): every row of the verify window wakes its own cold experts. On models with weak skew a long window gives almost nothing. Short speculation works there (GLM, MTP length 1: +17%).
 8. **Naive pruning of experts is worse than keeping all of them in RAM.** Forbidding experts outside VRAM on GLM, with a third forbidden, gave KL 0.37 vs 0.047 for the full model. Merging experts (REAM) on 1 GLM layer gave an output error 3x larger than plain removal: the experts are almost orthogonal.
 9. **In agent work, turn time is generation and re-read, not cold prefill.** On a live session generation took 77-81% of time, and the median re-read was 250-400 tokens. The prompt cache and session persistence pay more than faster prefill at 128K.
 10. **Short benchmarks are systematically wrong.** A short test promised +27% decode, real generation gave +2%. Decide only on a replay of real sessions and free generation, with a threshold written down in advance.
@@ -125,10 +128,10 @@ From the Hy4 Flash port on 1, 2 and 4 cards:
 | 02 | [Serving a miss](02-serving-a-miss.md) | memory tiers, CPU lane vs PCIe copy |
 | 03 | [Profile and placement](03-expert-profile-and-placement.md) | how to find and place hot experts, profile traps |
 | 04 | [Live expert cache](04-live-expert-cache.md) | policies, capacity, prediction |
-| 05 | [Multi-GPU](05-multi-gpu.md) | layer split, TP, EP, all-reduce transport |
+| 05 | [Multi-GPU](05-multi-gpu.md) | layer split, native TP vs EP by pack and depth, collectives |
 | 06 | [CPU and RAM](06-cpu-and-ram.md) | channels, NUMA, threads, what "near memory" did not give |
-| 07 | [Prefill](07-prefill.md) | DMA, chunks, big block and small tile, EP in prefill, graphs |
-| 08 | [Speculative decoding](08-speculative-decoding.md) | round cost, acceptance, drafter training, evaluation without integration |
+| 07 | [Prefill](07-prefill.md) | [data movement](07a-prefill-data-movement.md), [kernels](07b-prefill-kernels.md), chunks and graphs |
+| 08 | [Speculative decoding](08-speculative-decoding.md) | [round cost and policy](08a-round-cost-and-policy.md), [verify and rollback](08b-verify-and-rollback.md) |
 | 09 | [Quants](09-quants.md) | bits vs experts in VRAM, hybrids, the control permutation |
 | 10 | [Pruning and merging](10-pruning-and-merging.md) | REAP, REAM, masking |
 | 11 | [Sessions and prompt cache](11-sessions-and-prompt-cache.md) | anatomy of an agent turn, snapshots, A → B → A |
@@ -136,3 +139,4 @@ From the Hy4 Flash port on 1, 2 and 4 cards:
 | 13 | [Output head](13-output-head.md) | cheap estimate with an exact recheck |
 | 14 | [Benchmarking and traps](14-benchmarking-and-traps.md) | reference first, replay, the list of traps |
 | 15 | [Quality and release gates](15-quality-and-release-gates.md) | 3 levels of equivalence, what to ship |
+| 16 | [Long context and KV quantization](16-long-context-and-kv-quantization.md) | filled depth, K/V precision, expert displacement and task quality |

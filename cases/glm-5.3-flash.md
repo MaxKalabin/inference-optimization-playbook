@@ -31,7 +31,7 @@ Time model in Maya at 4.05: `t ≈ 9.5 ms + 866 MB / RAM-to-GPU bandwidth`. 68.5
 - TP when the model is fully in VRAM ([05](../playbook/05-multi-gpu.md)).
 - Our own RAM tier and a CLOCK VRAM cache under TP (stock exllamav3 forbids expert offload in TP).
 - P2P all-reduce for prefill.
-- MTP with draft length 1 (the default 3 gave zero or negative) ([08](../playbook/08-speculative-decoding.md)).
+- MTP with draft length 1 (the default 3 gave zero or negative) ([08a](../playbook/08a-round-cost-and-policy.md)).
 - A larger prefill chunk: 2048 → 4096 gave 764 → 1,000 tok/s.
 - REAP as a way to rank experts: 19-22 of 25 tasks vs 4-9 for frequency ([10](../playbook/10-pruning-and-merging.md)).
 

@@ -1,6 +1,6 @@
 # The live expert cache
 
-Covers DeepSeek V4.1 Flash, MiniMax-M3.1-Flash, GLM-5.3-Flash, Qwen3.8-Flash-Next, Hy4 Flash, Ling-3.2-air.
+Covers DeepSeek V4.1 Flash, MiniMax-M3.1-Flash, GLM-5.3-Flash, Qwen3.8-Flash-Next, Hy4 Flash, Ling-3.2-air, Qwen3.5, Qwen3-Omni and Qwen4.
 
 > **Read when:** experts move between RAM and VRAM while the engine runs, or a static set is close to random. **Skip when:** everything fits in VRAM. **Ledger tags:** `#offload` `#weak-skew` `#strong-skew`.
 
@@ -71,6 +71,12 @@ A long control with the same task in an agent harness (DSH) gave for the final 2
 | Same for GLM (sim) | 1 block ahead, 75% of the real 8 are in the top-8. Estimate +20-28% decode at 3.05 bpw. Not implemented |
 
 The limit: an expert takes 1.4 ms over PCIe 3.0 and a layer takes 0.4-0.7 ms. Prefetch only makes it 2 or more layers ahead, where prediction is worse. On our hardware this is more of a hint for the cache and for the CPU work order than real prefetch. With PCIe 4.0/5.0 it looks better.
+
+## Warm prefetch is not a portable default (2026-12-19, `PL-31..32`)
+
+In chonk.cpp on 1 RTX 3090 at 350 W, warm Qwen3.5-35B-A3B `Q4_K_M` rose from 90.05 to 97.17 tok/s and Qwen3-Omni-30B Captioner `Q8_0` from 54.57 to 64.70. Each matched 640/640 IDs. The first lost 5.56% in prefill. The order was fixed, control first. Repeat cold and interleaved, recording hits and bytes promoted at equal slots.
+
+On Qwen4 `IQ3_S` with BF16 PLE and an 8,192 MiB cap, plain went 99.10 -> 102.27 and MTP-2 131.77 -> 139.43 tok/s. Neither matched a single full sequence out of 5, while control vs control matched all 5. The first divergence is unresolved. Do not pick this policy by speed.
 
 ## Transfer checklist
 

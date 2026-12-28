@@ -8,7 +8,7 @@ The owner and the owner's agents use these records to maintain the chapters, led
 ### [Model], [observed problem and mechanism], [date]
 
 Load and criterion. Scenario, depth, share of fresh tokens, target metric, quality tolerance.
-Control. Weights, engine and revision, hardware and links, placement, cache states, inputs and seed.
+Control. Weights, engine and revision, hardware and links, placement, cache states, inputs and seed. Record window, filled / fresh / restored tokens, K and V types, memory cap vs physical VRAM and draft state.
 Hypothesis. Where are the milliseconds or bytes lost? Which observation would refute it?
 Change. What was turned on, which path stayed for the A/B, which values were fixed.
 Results. Before → after, units, series size, spread or worst case, cost of start and memory.
@@ -24,7 +24,7 @@ Mark every number that is not a plain run on the rig:
 
 | Label | Meaning |
 |---|---|
-| (none) | a real run on the hardware in [cases/README.md](../cases/README.md) |
+| (none) | a real run on the hardware in [cases/README.md](../cases/README.md) unless another device is explicitly named |
 | (sim) | a simulator on real traces |
 | (calc) | a calculation or a fit, not run |
 | (micro) | a microbenchmark of one operation, not a full pass |

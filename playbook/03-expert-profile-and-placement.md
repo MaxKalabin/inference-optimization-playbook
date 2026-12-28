@@ -1,8 +1,8 @@
 # Hot experts: profile, domain, placement
 
-Covers DeepSeek V4.1 Flash, GLM-5.3-Flash, MiniMax-M3.1-Flash, Hy4 Flash, Ling-3.2-air.
+Covers DeepSeek V4.1 Flash, GLM-5.3-Flash, MiniMax-M3.1-Flash, Hy4 Flash, Ling-3.2-air, Inkling 2 Mini, Qwen4, Flash-Next and Mistral-5-Nano.
 
-> **Read when:** you choose which experts stay in VRAM, or a profile gives fewer hits than expected. **Skip when:** routing has weak skew (go to 04), or everything fits in VRAM. **Ledger tags:** `#offload` `#strong-skew`.
+> **Read when:** a profile misses too often or a resident token is slow. If everything fits, jump to the resident token path. **Skip when:** weak skew makes the static set no better than random (see [04](04-live-expert-cache.md)). **Ledger tags:** `#offload` `#strong-skew` `#in-vram` `#kernel` `#looped`.
 
 The question here: how do you find which experts are hot on a specific load (for example a business domain), and how do you place them.
 
@@ -83,6 +83,10 @@ On Hy4 the same binary with an automatic budget could place a different number o
 
 For every run write down the real placement per layer, the scratch sizes and the free VRAM after start. Without this an A/B compares 2 different placements.
 
+### Recount after allocation (Qwen4, 2026-12-28, `PL-27`)
+
+In Tundra v0.1.0, 1 RTX 3090, `IQ3_XXS`, packing 490 dense matrices into 1 arena gave back 548 MiB lost to allocation granularity. First-turn decode went from 206.35 to 194.84 tok/s (1 run). Keep this optional until ABBA confirms both phases. Check [module loading](12-loading-and-big-tables.md) before attributing missing bytes to the model.
+
 ## How to validate a profile before launch
 
 Do not trust the "concentration" of a profile on itself. In the short profile shipped with our DeepSeek quant, the top-64 cover 80.5% of its own picks. In the service profile only 57.6%. It looks like the short one is better. But short profiles (stock, the UD pack profile) cover 68% on a real session vs 86% for the service profile. A narrow profile looks concentrated because it was taken on a small and uniform set.
@@ -106,11 +110,23 @@ If the gap "your profile vs ideal" is large (ours was 8 points, the 10 point thr
 - **Someone else's stats.** Our GLM runs in Maya had profile accumulation turned off, and warmup used the upstream profile. We found this only during the review.
 - **Resident identity slot order trap (Ling-3.2-air, 2026-11-25, `PL-23`).** When all experts fit in VRAM (`n_res == n_expert`, 3-4 GPUs on Ling-3.2-air), applying profile-frequency permutation moved resident slots away from identity order (`slot == expert_id`), breaking all-VRAM fast paths. `R3-test` quality collapsed vs original FP8 safetensors (`KL = 5.399`, `top1 = 11.5%`, runaway unclosed thinking at `4.48x` length). Guarding placement with `if (n_res < n_expert)` preserved identity order on 100%-resident runs and restored `KL = 0.1229`, `100.0%` (`149/149`) confident top-1, and `1.06x` thinking length (5/5 cleanly closed), backed by a model-free C++ unit test that catches slot permutation offline.
 
+### A profile that cannot adapt (Qwen4, 2026-12-28, `PL-26`)
+
+On 1 RTX 3090 with a 7,240 MiB expert budget, the layer-major file filled layers 0-25 and left 26-39 empty. Each layer needed both a candidate and a victim. There were 0 legal swaps. The display divided hits by hits plus CPU picks, missing PCIe service. Count all picks: only 26/40 layers could hit (65%, calc).
+
+Tundra `3827fb3f0` replaced the uncalibrated order with calibrated ranks. With `IQ3_XXS`, decode rose from 97.6-108.1 to 206.4-232.8 tok/s. Reported hits reached 95.9-97.1% with 0.25-0.49% PCIe. Check each layer's slot count and completed swaps before training a new predictor.
+
 ## Allocate global KV as the request grows (Inkling 2 Mini, 2026-11-21)
 
 On one RTX 3090, the 3,072 experts of the UD-Q4_K_XL checkpoint occupy 14.7 GiB. The eight logical global-attention visits need 16 GiB of FP8 K/V at 1,048,576 positions. Eagerly allocating the maximum before the expert cache left 285 expert slots. A 47-token prompt then decoded at 8.72 tok/s (31 timed tokens, one run). Allocating the global KV with CUDA managed memory allowed the engine to keep all experts on the card during short requests. Sliding-window KV remained in dedicated GPU memory.
 
 The managed allocation changes residency as the prompt grows. Benchmark the short request with the maximum still configured, then measure decode on an actual full prompt. A short request measures the virtual reservation and expert residency. Only the deep request incurs the cost of scanning a populated cache.
+
+### Trade live KV for slots (Tundra, 2026-12-28)
+
+Mistral-5-Nano MXFP4, 1 RTX 3090, `sm_86` (`PL-28`): with 262,144 positions configured, BF16 -> Q4 KV moved 171 -> 193 slots per MoE layer. Hits rose from 42.4% to 46.5% at 128 tokens and 53.7% to 58.1% at 3,072. A 12 GiB cap allowed the larger window rather than falling back to 32K. IDs changed. That is a capacity result, not equivalent quality or a filled-window benchmark.
+
+Flash-Next (`PL-33`) kept 32,768 of 262,144 INT8 positions in VRAM, freeing 2.71 GiB while using 3.09 GiB pinned RAM. It kept 6,864 experts. Measure host reads at [filled depth](16-long-context-and-kv-quantization.md). Once the last expert fits, another free byte buys no hits.
 
 ## Every expert in VRAM on one card: the resident token path (Inkling 2 Mini, 2026-11-21)
 
@@ -140,6 +156,10 @@ On `Qwen4-35B-A3B` (`qwen4moe`, PR `#1579`, 1x RTX 3090, Q8 KV, CUDA Graphs), al
 
 On resident models, non-GEMV kernel cleanup (HC mix, router, GDN, attention prep, split-K) gave larger end-to-end speculative gains (`UD on` `157.8 -> 176.0`, `GSQ on` `213.9 -> 220.1 tok/s`, zero regressions) than aggressive `dp4a` `moe_down` rewrites that regressed GSQ `on` (`QP-20`, [09](09-quants.md)).
 
+## Placement by profile is not pruning by profile
+
+Pick frequency is a good metric for **where to keep** an expert and a bad metric for **how important** it is. For GLM the correlation of pick frequency with an honest importance score (REAP: router weight × norm of the expert output) was -0.22. Frequency is fine for placement and wrong for removal. Details in [10](10-pruning-and-merging.md).
+
 ## Transfer checklist
 
 1. Record picks on your real load, prefill and decode separately.
@@ -147,7 +167,4 @@ On resident models, non-GEMV kernel cleanup (HC mix, router, GDN, attention prep
 3. Compare with a random set of the same size. If the gap is under 10 points, rely on the live cache.
 4. Freeze a copy of the profile per A/B arm, and confirm the profile is saved the way your service really stops.
 5. Put every input type of the real load into the profile.
-
-## Placement by profile is not pruning by profile
-
-Pick frequency is a good metric for **where to keep** an expert and a bad metric for **how important** it is. For GLM the correlation of pick frequency with an honest importance score (REAP: router weight × norm of the expert output) was -0.22. Frequency is fine for placement and wrong for removal. Details in [10](10-pruning-and-merging.md).
+6. Recount slots at filled depth. If every expert fits, trace the token kernels instead of tuning placement.

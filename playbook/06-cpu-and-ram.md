@@ -1,8 +1,8 @@
 # CPU and RAM: channels, NUMA, "near" cores
 
-Covers Qwen3.8-Flash-Next, DeepSeek V4.1 Flash, GLM-5.3-Flash, MiniMax-M3.1-Flash, Hy4 Flash. The CPU is an AMD EPYC 7642 (Zen 2, 48 cores, AVX2 without AVX-512, 16 CCX with 16 MB L3 each). RAM changed many times during the work, see [cases/README.md](../cases/README.md).
+Covers Qwen3.8-Flash-Next, DeepSeek V4.1 Flash, GLM-5.3-Flash, MiniMax-M3.1-Flash, Hy4 Flash, Inkling 2 Mini, Mistral-5-Nano and Muse-Glimmer. The CPU is an AMD EPYC 7642 (Zen 2, 48 cores, AVX2 without AVX-512, 16 CCX with 16 MB L3 each). RAM changed many times during the work, see [cases/README.md](../cases/README.md).
 
-> **Read when:** the CPU computes part of the experts, or the RAM, BIOS or DIMM layout changed. **Skip when:** the CPU computes almost nothing in decode. **Ledger tags:** `#cpu-lane` `#ram` `#numa` `#zen2`.
+> **Read when:** the CPU computes part of the experts, or the RAM, BIOS or DIMM layout changed. **Skip when:** the CPU computes almost nothing in decode. **Ledger tags:** `#cpu-lane` `#ram` `#numa` `#zen2` `#looped`.
 
 ## RAM bandwidth shows only when the CPU is on the path
 
@@ -58,6 +58,22 @@ Note the 2 prefetch results. Software prefetch in the DeepSeek CPU lane gave -1 
 Inkling 2 Mini has 24 physical MoE layers. The middle 12 run 3 times per token. At large depths an FP8 global KV cache alone can occupy 16 GiB on one RTX 3090. A host implementation ranked whole layers by visits per byte of expert weights. It chose layers with the lowest ratio until enough VRAM was free. AVX2, FMA and F16C executed the gate, up and down dot products on 24 EPYC 7642 threads. The GPU applied routing, SwiGLU and its FP16 rounding. Copy traffic per selected layer consisted of activations, outputs and 8 expert IDs.
 
 With 15,995 actual input tokens and a synthetic KV tail, GPU staging alone gave 32.35, 16.94 and 10.55 tok/s at 524,288, 786,432 and 1,048,064 positions. The selected host layers gave 41.63, 26.14 and 18.13. Sending all layers to the CPU at the last depth gave 13.38. These controlled placement tests used 8-channel DDR4-2133, PCIe 3.0 x16 and a 300 W GPU. The production service keeps this host path disabled below 524,288 positions.
+
+## Promotion has a warmup cost (Mistral-5-Nano, 2026-12-28, `MS-18..19`)
+
+1 RTX 3090, EPYC 7642, 8-channel DDR4, 8,192 configured, Tundra `34fdb7147`, MXFP4 routed weights, Q6 dense, AVX2 Q8 misses. I lowered the Linux reserve from 1.25 to 0.50 GiB and enabled route packets. Then I added early CPU work and a promotion budget of 4.
+
+| CPU threads / generated | Before | Reserve and packets | Full bundle, tok/s |
+|---|---|---|---|
+| 8 / 96 | 40.70 | 42.05 | 46.52 |
+| 8 / 256 | 51.64 | 55.87 | 67.39 |
+| 92 / 256 | 68.88 | 78.13 | 79.93 |
+
+At 8 threads over 256 outputs, hits rose from 38.2% to 52.5%. At 92 threads a cold 96-token promotion test fell from 64.83 to 44.56 tok/s. The host could serve those misses before promotion paid back. Starting CPU work early alone on the BF16 path gave 14.48 -> 14.43 tok/s (1 run, thread count not recorded). Do not credit the bundle to overlap alone.
+
+## Host drafter reads (Muse, December 2026, `MS-20`)
+
+Strata `98d284b10`, `IQ2_S`, 1 RTX 3090, 262,080 real input tokens. Streaming whole drafter matrices from host RAM instead of scattered reads gave 4.42 -> 14.53 tok/s at 11,106 MiB process peak. The CPU thread count was not recorded. Compare to plain decode at the same depth before paying for that traffic.
 
 ## Transfer checklist
 

@@ -1,6 +1,6 @@
 # The cost model: why MoE can be offloaded at all
 
-Covers DeepSeek V4.1 Flash, Qwen3.8-Flash-Next, GLM-5.3-Flash, MiniMax-M3.1-Flash, July to November 2026.
+Covers DeepSeek V4.1 Flash, Qwen3.8-Flash-Next, GLM-5.3-Flash, MiniMax-M3.1-Flash, Mistral-5-Nano and Qwen4, July to December 2026.
 
 > **Read when:** part of the experts are in RAM, or you are deciding whether offload will be fast enough. **Skip when:** the model is fully in VRAM (only the section on ceilings applies). **Ledger tags:** `#offload` `#decode`.
 
@@ -60,6 +60,12 @@ On sparse-MLA hybrids (Ling-3.2-air: 7 MLA layers vs 35 KDA layers), switching 3
 
 **Before you free VRAM for experts, compute what share of token time goes to misses right now.**
 
+### Price the next occupied page (December 2026)
+
+At depth `d` subtract fixed weights, live state, workspace and draft reservations from VRAM. Divide what remains by actual expert bytes per layer and round down (calc). Use the change in coverage at that slot count. In [Nano](03-expert-profile-and-placement.md) smaller KV bought 22 slots per layer. On a resident path it buys no hits: use byte and compute ceilings instead of fitting a miss penalty.
+
+On Qwen4 `IQ3_XXS` with a 12 GiB target, spilling the ring leaves the QSA index on device. At 262,144 / 524,288 / 1,048,576 positions the index alone budgets 320 / 640 / 1,280 MiB (`PL-34`, calc). That is not a tested maximum window. Track the [actual memory slope](16-long-context-and-kv-quantization.md) before extending it.
+
 ## Know the ceiling before you start
 
 The fit gives the ceiling for free: with zero misses a token costs only the constant part. Compute it before the work starts, report progress as a share of it, and tell the user early if the target is above it.
@@ -75,7 +81,7 @@ The fit gives the ceiling for free: with zero misses a token costs only the cons
 
 For a model held fully in fast memory the ceiling comes from another calculation: bytes read per token over memory bandwidth for decode, FLOPs per token over peak compute for prefill. We have no data of our own on it.
 
-## How to use this on a new model
+## Transfer checklist
 
 1. Fit `a + b × misses` from 2-3 runs with different VRAM budgets for experts (or from a trace plus a miss counter).
 2. Compare `a` with `b × misses`. If the miss term is small, stop working on placement and go to the constant part: kernels, attention, exchange between GPUs.

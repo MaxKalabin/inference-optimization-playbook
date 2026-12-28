@@ -1,6 +1,6 @@
 # The output head
 
-Covers Hy4 Flash (vocabulary 120,832, BF16 head). Applies to any model where the projection onto the vocabulary is a visible share of the decode step, dense models included.
+Covers Hy4 Flash (vocabulary 120,832, BF16 head), Inkling 2 Mini and Qwen4. Applies to any model where the projection onto the vocabulary is a visible share of the decode step, dense models included.
 
 > **Read when:** the projection onto the vocabulary is a visible share of the decode step. **Skip when:** it is a few percent of the step. **Ledger tags:** `#head`.
 
@@ -31,6 +31,16 @@ On a new model, first look at the distribution of the number of candidates after
 ## Sampling candidates on the device (Inkling 2 Mini, 2026-11-21)
 
 Copying 200,058 logits to the host and sorting them cost ~0.8 ms a token. A histogram of 1,024 bins over the softcapped range finds the bin from which the top 1,000 start, and only those (1,000-2,400) go to the host: sampling 100 → 110 tok/s, the same tokens for the same seed.
+
+## Count launches after switching samplers (Qwen4, 2026-12-28, `HD-05`)
+
+On 1 RTX 3090, `IQ3_XXS` plus DFlash2, greedy warmup captured a bit-plane head. Sampling needed full logits, so the runner executed the 417 MiB Q6_K head a second time. Penalties, bias and log probabilities took the same path. The extra pass cost 0.76-1.03 ms/round.
+
+Replacing the greedy graph in place cost 1.98% on the following greedy run. Tundra `4df595b2e` kept a separate bounded cache of full-logit graphs (limit 8), with fallback if allocation failed. ABBA showed 2 -> 1 head launches and sampled 282.67 -> 305.03 tok/s. Greedy after sampling went 290.48 -> 290.28. All 18,876 IDs and 420 log-probability lines matched. Retest under a tight cap before raising the graph limit.
+
+## A greedy transcript is not a selector test (Qwen4, December 2026, `HD-06`)
+
+In `llm.asm`, `IQ3_S` on 1 RTX 3090, radix and bitonic selection needed consistent signed-zero normalization and subnormal handling even when ordinary output looked right. After the fix 2,688/2,688 direct checks passed. Feed equal scores and nonfinite inputs to both paths. Check ties before using the chosen ID to advance the cache.
 
 ## Transfer checklist
 

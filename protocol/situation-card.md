@@ -12,6 +12,8 @@ Write "unknown" where you do not know. An unknown about the model, the hardware 
 |---|---|---|
 | Name, revision, total size at the chosen quant | | model card, file sizes |
 | Dense or MoE | | config |
+| Physical layers, logical visits, state per visit (`#looped`) | | trace repeated blocks and cache indices |
+| Per-tensor types, ternary tiles (`#ternary`), exceptions and effective bpw | | inspect the pack, scales and runtime conversions |
 | MoE: layers × experts per layer, top-k, shared expert | | config, tensor names |
 | Bytes per expert at this quant | | tensor sizes in the file, not parameters × bits |
 | Dense part: attention, shared experts, head (bytes) | | tensor sizes |
@@ -25,6 +27,7 @@ Write "unknown" where you do not know. An unknown about the model, the hardware 
 | Field | Value | How to get it cheaply |
 |---|---|---|
 | GPUs: count, VRAM each, generation | | `nvidia-smi` |
+| Physical capacity vs test cap, method, process and device peaks per card | | record reservation, driver overhead and high-water marks separately |
 | Link per card: PCIe generation and width, host-to-device GB/s | | a pinned-memory copy test, per card and all cards at once |
 | P2P between cards | | a P2P copy test |
 | CPU: model, cores, AVX2 / AVX-512 | | `lscpu` |
@@ -38,7 +41,11 @@ Write "unknown" where you do not know. An unknown about the model, the hardware 
 | Field | Value | How to get it cheaply |
 |---|---|---|
 | Engine, revision, full launch arguments | | |
-| Context window, KV precision, prefill chunk or block | | launch arguments, startup log |
+| Requested and effective window, prefill chunk or block | | launch arguments and actual startup log |
+| K and V separately by layer type, index, ring width, spill | | layout, bytes per token and committed pages |
+| Draft model, width, threshold, active vs merely loaded | | proposals and emitted tokens per round |
+| Prefix budget in bytes and slots, key, invalidation and eviction policy | | A -> B -> A, mutated suffix, opt-out |
+| Vision placement, tools, reasoning parser, prefix cache and context defaults | | record available / default / tested / passed with no flags and with overrides |
 | Multi-GPU mode: layer split, TP, EP | | startup log |
 | Experts in VRAM per layer (and in total) | | startup log |
 | Who serves a miss: CPU, PCIe copy, disk | | engine docs, log |
@@ -51,6 +58,7 @@ Write "unknown" where you do not know. An unknown about the model, the hardware 
 | 1 request at a time or N concurrent | |
 | Agent sessions, chat, batch jobs | |
 | Typical input and output length, depth of context | |
+| Filled / fresh / restored tokens, remaining output room | |
 | Languages, content type, sampling mode | |
 | What the user feels as slow: decode, first read, re-read, load, pauses inside an answer | |
 | Target number, and which one: mean, worst answer, worst window | |
@@ -63,6 +71,8 @@ Take them through the normal entry point (the API), on free generation and on re
 | Metric | Value | Conditions |
 |---|---|---|
 | Decode tok/s at short and at deep context | | |
+| Draft off/on, accepted/proposed, emitted per round, draft/verify/rollback ms | | |
+| Reserved, committed, populated and spilled bytes per rank at each depth | | |
 | Prefill tok/s on a cold input, by length | | |
 | Re-read of a typical turn, s | | |
 | TTFT at the client | | |
@@ -74,7 +84,7 @@ Take them through the normal entry point (the API), on free generation and on re
 
 | Question | Answer | How |
 |---|---|---|
-| Does the model fit in VRAM at a quant you accept? | | sizes of the model vs VRAM minus KV, buffers and drafter |
+| Does the model fit in VRAM at a quant you accept? | | subtract live KV, buffers, side components and drafter at [filled depth](../playbook/16-long-context-and-kv-quantization.md) |
 | Is routing skewed? | | [tools/route_sim.py](../tools/route_sim.py) on a router trace: static vs random at your budget |
 | Which term of token time is larger: constant or misses? | | the fit from the current numbers |
 | What costs less per miss: a CPU expert, a PCIe copy? | | time 1 expert each way and 1 full layer |
@@ -91,6 +101,10 @@ Pick the tags that describe your case. The vocabulary is in the [ledger](../ledg
 #1gpu or #multi-gpu, then #layer-split / #tp / #ep
 #drafter  #big-table  #agent  #long-context  #batch      (what is present)
 #zen2  #pcie3  #numa                  (hardware traits that changed results here)
+#ram  #looped  #ternary              (memory, repeated visits, 3-value weights)
+#decode  #prefill  #reread  #load    (phase measured)
+#kv  #head  #kernel  #quant  #pruning  #quality-risk
+#dense-ok                             (independent of MoE routing)
 ```
 
 Example: an MoE with part of the experts in RAM on 2 cards in tensor parallel, a CPU lane, a built-in drafter and a big n-gram table, used by a coding agent on a Zen 2 host with PCIe 3.0:

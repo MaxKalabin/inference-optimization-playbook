@@ -1,8 +1,8 @@
 # What counts as preserved quality, and when to ship
 
-Covers Hy4 Flash for the 3-level scheme and the release example, plus Ling-3.2-air and multi-GPU parity gates. The rulers at the end come from all models.
+Covers Hy4 Flash, Ling-3.2-air, Qwen4, Inkling 2 Mini, Muse-Glimmer and the default capability checks in Tundra.
 
-> **Read when:** before any change ships, and when 2 builds give different answers. **Ledger tags:** `#quality-risk`.
+> **Read when:** before any change ships, and when 2 builds give different answers. **Skip when:** no change is being evaluated. **Ledger tags:** `#quality-risk`.
 
 ## 3 requirements, 3 controls
 
@@ -13,6 +13,24 @@ Covers Hy4 Flash for the 3-level scheme and the release example, plus Ling-3.2-a
 | The behavior of the application is preserved | Free generation, several languages and seeds, a tool call with a real result, vision, A → B → A, a changed suffix, the answer on the second turn | A single-turn check missed the error of the Q4 drafter head ([13](13-output-head.md)). In another build, with an unaligned cache hit and a repeat with temperature, the answer diverged at the 20th token |
 
 Decide which of the 3 you need before the change. A kernel rewrite that should not alter arithmetic needs level 1. A new quant or a different chunk size cannot pass level 1 and needs level 2 with a stated tolerance. Everything that ships needs level 3.
+
+## What passes without flags? (Tundra v0.2.0, 2026-12-28)
+
+For each model and revision record **available**, **default**, **tested** and **passed** separately. A parser can accept an option while the runner ignores it. Start with the packaged command and no feature switches. Repeat forced on and off, streaming and non-streaming. Check the rendered input, actual path and returned fields.
+
+| Gate | Pass condition | Failure to catch |
+|---|---|---|
+| Vision, where supported | Change only image content and require the answer to follow it. Include text only, first image and another turn. Compare CPU/GPU and fallback. | The first packed Muse path contained the tower but did not use it. Encoder parity alone is insufficient ([12](12-loading-and-big-tables.md)). |
+| Tools | Check auto, required and named selection. Parse name, complete arguments and call ID. Return a real result with that ID and require the answer to use it on turn 2. | Valid-looking JSON in text instead of a structured call, missing or repeated streaming fragments. |
+| Thinking | Test on and off, alone and with tools. Reassemble deltas split inside channel markers. Require a closed reasoning channel and one final answer. | Reasoning in `content`, final text in `reasoning_content`, or an unfinished answer scored as correct. |
+| Prefix cache | Assert restored and fresh counts, replay logits after a hit, mutate the suffix, force eviction and test opt-out and owner-only wrap-up separately. | Equal byte size with the wrong dtype (`AG-28`), stale state or a shifted boundary as in [HD-02](13-output-head.md). |
+| Window edge | Fill to the last valid input with fixed output room. Cross ring, page, chunk and verify boundaries. Compare to serial, reject a tail, restore and continue. | Configured capacity masquerading as a completed request, numeric drift or state changed by rejected tokens. |
+
+The 6 live repeat checks in [11](11-sessions-and-prompt-cache.md) are not a pass matrix for these 5 gates. Likewise, Hy4.1 Q4 KV matched its own verifier but failed the FP16 distribution test ([16](16-long-context-and-kv-quantization.md)). Check all 3 levels independently.
+
+### Separate task scores from template effects (2026-12-20, `AG-29`)
+
+On 1 RTX 3090 the SymbioteAI 7B comparison rose from 9% to 39% on CRUXEval-I. Pre-opening the argument tag made it 13% vs 13%. Unseen functions improved by only 3 points. Freeze the template and reserve unseen tasks before treating output formatting as a model gain. The [reasoning intervention](10-pruning-and-merging.md) also needs an explicit termination gate: fewer generated tokens are not sufficient.
 
 ## The router threshold on MoE
 
@@ -64,6 +82,6 @@ These numbers answer 3 different questions: how long all answers took, how slow 
 1. Before the change, write: which level of equivalence is required, the tolerance, the sample, the stop rule.
 2. Record the noise floor: stock vs stock at another chunk, and a control permutation on MoE.
 3. Run teacher-forced logits at short depth, deep context and the window edge.
-4. Run the application-level battery: 2 turns, tool call, vision if present, A → B → A, several languages.
+4. Test defaults and explicit switches, stream and non-stream: grounded vision, tool result on turn 2, complete reasoning and final answer, changed suffix, eviction, A -> B -> A and the window edge.
 5. Report the mean, the worst block, the worst answer and the worst rolling window. Ship on the number the gate names.
 6. Record the decision with the condition that would change it ([protocol/entry-template.md](../protocol/entry-template.md)).

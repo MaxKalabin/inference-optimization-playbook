@@ -1,12 +1,19 @@
 # Changelog
 
+## 2026-12-28
+
+- Added 78 decisions, now 226 hypotheses across 12 model cases and 16 mechanism chapters. New ledger ranges: `PL-26..35`, `MS-18..20`, `MG-21..26`, `PF-28..36`, `SD-21..33`, `HD-05..06`, `QP-21..40` and `AG-16..30`. No historical IDs changed. Scoped `SD-14` to vLLM n-grams, extended `AG-08` with Hy4.1, tagged `PL-20` and `MS-13` for loops and routed older rows to the split chapters.
+- Added [Hy4.1-Flash](cases/hy4.1-flash.md), [Muse-Glimmer](cases/muse-glimmer.md), [Mistral-5-Nano](cases/mistral-5-nano.md) and [MiniCPM5](cases/minicpm5.md). Updated Qwen4, Inkling, Flash-Next and the DeepSeek revision notes. Kept the older Strata and Maya controls.
+- Added [long context and KV quantization](playbook/16-long-context-and-kv-quantization.md). Split [prefill](playbook/07-prefill.md) into transfers and kernels, and [speculation](playbook/08-speculative-decoding.md) into round economics and verify state. Both original URLs still work.
+- Compared [native TP with EP](playbook/05-multi-gpu.md), [packed weights and ternary tiles](playbook/09-quants.md), [model surgery](playbook/10-pruning-and-merging.md), [prefix restore](playbook/11-sessions-and-prompt-cache.md) and [sampled head graphs](playbook/13-output-head.md). Added [default application gates](playbook/15-quality-and-release-gates.md). B200 checks and capped RTX 3090 runs are identified separately.
+
 ## 2026-12-07
 
 - Added `Qwen4-35B-A3B` on 1x RTX 3090 across Strata (`6328e2f1e`) and Project Maya `qwen4moe` (merged upstream PR `#1579`): 10 ledger rows (`PL-25`, `PF-23..27`, `SD-19..20`, `QP-19..20`), sections in chapters 03, 07, 08, 09, 15, updated map (`00-start-here.md`), and `cases/qwen4-35b-a3b.md`. Documented 5 fused INT8 TC signed `IQ2/IQ3` prefill down kernels for non-uniform `GSQ-RCO` packs (`pp8192` `2,248 -> 5,021 tok/s` live), clean-room Ampere `sm_86` grouped MoE / FP22 dense GEMM / chunked WY GDN / TC QSA prefill (`pp8192` `1,460 -> 3,294 tok/s`), resident decode fusion + exact `off == mtp == on` speculative parity (`p2048 on` up to `176.0` UD / `220.1 tok/s` GSQ), single-card DFlash 2 + continuous batching, and negative results (`cp.async`-staged down loads in `IQ3_S` TC prefill, broad single-plane Q8 decode blowing 2K KL to `0.186-0.217` despite clean 24-token KL). Total hypotheses: 148 across 8 model cases.
 
 ## 2026-11-26
 
-- Updated Ling-3.2-air (`maya-ling`, PR `#1224` Wave 2-3): 4-GPU resident `pf_pipe_x` stage pipelining (32K FP16-KV prefill `2,230 -> 5,439 tok/s`), resident identity expert-slot order guard (`KL 5.399 -> 0.1229`), cold-cache `cgroup v2` buffered vs `O_DIRECT` NVMe expert streaming (`+45-92%` buffered; Linux `>= 6.8` `tmpfs` `O_DIRECT` CI trap), cross-GPU stage boundary norm-fusion parity (`--repeatable` / `--lane-parity`), sparse-MLA FP16 vs INT8 KV (`PL-24`), and final `0b14d202` baselines, `.lingrp` restore points, and `--drafting auto`.
+- Updated Ling-3.2-air (`maya-ling`, PR `#1224`): 4-GPU resident `pf_pipe_x` stage pipelining (32K FP16-KV prefill `2,230 -> 5,439 tok/s`), resident identity expert-slot order guard (`KL 5.399 -> 0.1229`), cold-cache `cgroup v2` buffered vs `O_DIRECT` NVMe expert streaming (`+45-92%` buffered; Linux `>= 6.8` `tmpfs` `O_DIRECT` CI trap), cross-GPU stage boundary norm-fusion parity (`--repeatable` / `--lane-parity`), sparse-MLA FP16 vs INT8 KV (`PL-24`), and final `0b14d202` baselines, `.lingrp` restore points, and `--drafting auto`.
 - Added generalized 4x RTX 3090 PCIe 3.0, P2P, and 2-bit quant kernel findings: TP=4 decode vs `--tp 1` prefill split (`MG-19`, `PF-22`), direct posted-write 2-hop P2P all-reduce + bidirectional startup probe (`MG-20`), `Q8_1 __dp4a` bit-invariant IQ2 decode (`QP-17`), full-warp `F16_SMEM` `uint4` dequant + Ampere MMA prefill with `sm_75` arch guard (`QP-18`), and AVX2+FMA CPU lane vs scalar fallback on Zen 2 (`MS-17`). Total hypotheses: 138 (`PL-23..24`, `MS-17`, `MG-18..20`, `PF-21..22`, `QP-17..18`, `AG-15`, plus `AG-12` updated).
 
 ## 2026-11-24

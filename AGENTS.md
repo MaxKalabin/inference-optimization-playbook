@@ -81,7 +81,7 @@ A reader has to be able to see why a decision that was once reasonable was rever
 - Unreleased model details shared under an agreement.
 - Methods for removing model refusals. This repo is about speed and its quality cost.
 
-Before a commit, grep the diff for `/mnt/`, `/home/`, `/Users/`, `192.168.`, `ssh `.
+Before a commit, scan the diff and new files for absolute mount and home paths on Linux or macOS, private network addresses and remote shell commands.
 
 ## Style
 

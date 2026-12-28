@@ -8,9 +8,9 @@ The playbook is a map, so the order of experiments is yours to choose. These rul
 
 1. **Know the ceiling.** Compute what the metric can reach at best ([01 Cost model](../playbook/01-cost-model.md)). If the target is above it, say so to the user with the arithmetic before you start.
 2. **Check the ledger.** If the idea has a row, read its "why" and "revisit when". Rerun a rejected idea only with a reason that the row does not cover.
-3. **Write the threshold down.** State the metric, the expected effect and the smallest change you will accept. First take your own A vs A spread. Ours on a replay of real sessions: 0.5% on the session sum, 1.5% on the median read, 5% on decode.
+3. **Write the threshold down.** State the metric, the expected effect and the smallest change you will accept. First take your own A vs A spread. Do not borrow another setup's tolerance. Ours on a replay of real sessions: 0.5% on the session sum, 1.5% on the median read, 5% on decode.
 4. **State the quality level.** Bit-exact, a tolerance on logits, or behavior only. Chunk size, quant, placement, exchange packing and drafter acceptance are numeric changes until shown otherwise.
-5. **Freeze the control.** Weights, engine revision, launch arguments, KV precision, a frozen copy of the expert profile, cache states, placement of experts, input IDs and seed.
+5. **Freeze the control.** Weights, engine revision, launch arguments, effective window, filled / fresh / restored tokens, K and V precision, a frozen copy of the expert profile, cache states, placement of experts, input IDs and seed.
 
 ## During the run
 
@@ -23,7 +23,7 @@ The playbook is a map, so the order of experiments is yours to choose. These rul
 
 ## After the run
 
-12. **Accept only above the threshold and with nothing else broken.** Report the mean, the worst block, the worst full answer and the worst rolling window. A candidate that raised one minimum and lowered the mean was rejected here.
+12. **Accept only above the threshold and with nothing else broken.** Report the median, the mean, the worst block, the worst full answer and the worst rolling window. A candidate that raised one minimum and lowered the mean was rejected here.
 13. **Run the quality gate you stated,** and always a second turn with a snapshot in between ([15](../playbook/15-quality-and-release-gates.md)).
 14. **Record the decision.** Log the date, control, results and reason, including failed tests. The owner's rig log shows what to capture. [Rig experiment log](entry-template.md)
 15. **Stop on a plateau.** After 3 changes in a row inside the noise, stop and write a status: best numbers against the baseline and the ceiling, what limits further gains with evidence, and the remaining ideas ranked by cost. Then profile before the next attempt.

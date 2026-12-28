@@ -1,8 +1,8 @@
 # Quants: bits vs the number of experts in VRAM
 
-Covers Qwen3.8-Flash-Next, DeepSeek V4.1 Flash, GLM-5.3-Flash, Hy4 Flash, Mirai quants of Qwen, Ling-3.2-air, and 2-bit IQ2 MoE kernels.
+Covers Qwen3.8-Flash-Next, DeepSeek V4.1 Flash, GLM-5.3-Flash, Hy4 Flash, Mirai quants of Qwen, Ling-3.2-air, Inkling, Qwen4, Nano, Muse-Glimmer and Qwen3.8-27B. B200 results are separate.
 
-> **Read when:** you choose the bits for the experts or think about mixing quants. **Skip when:** the quant is fixed by the task. **Ledger tags:** `#quant`.
+> **Read when:** you choose the bits for the experts or think about mixing quants. **Skip when:** the quant is fixed by the task. **Ledger tags:** `#quant` `#ternary` `#quality-risk`.
 
 Decode speed under offload follows how many experts fit in VRAM and the cost of a miss (the size of an expert). Fewer bits → more experts in VRAM → fewer misses → faster. At the price of quality.
 
@@ -110,6 +110,28 @@ Two lessons stopped the branch from merging into `main`:
 
 1. **Bandwidth floor + activation quant overhead:** With `2.10-2.51 GB/tok` of weights (`2.24-2.68 ms` theoretical floor) and `0.34 ms/tok` spent quantizing activations under broad Q8 (`+0.10-0.19 ms/tok` over baseline), `200 tok/s` plain decode is unreachable by integer dot products alone, and default `dp4a` `moe_down` regressed `GSQ` `p2048 on` by `-4.5%` at identical draft acceptance.
 2. **Short-prompt KL hides 2K accumulation on 40-layer GDN+QSA:** At `short24`, broad Q8 looked safe (`mean KL = 0.0033-0.0037`). At `p2048` over 200 tokens, mean KL jumped ~50x to `0.186-0.217` (`0.120-0.172` vs baseline fast). Disabling accelerated prefill dropped row-0 KL to `4e-11`, yet 200-row mean KL stayed `0.0476` (UD) and `0.1010` (GSQ), proving the drift accumulates across decode steps. Revisit only with two-limb / higher-precision residual planes or narrowly scoped non-sensitive projections.
+
+## Read the tensors, not the filename (December 2026)
+
+`GSQ-RCO` names a pack. `IQ3_XXS` and `IQ3_S` also name individual tensor encodings. An Inkling `IQ2_S` file still needed `IQ1_M` in 3 layers ([07b](07b-prefill-kernels.md)). Inventory gate/up, down, head, lookup, scales and fallback conversions. Keep activation arithmetic and [KV precision](16-long-context-and-kv-quantization.md) in separate columns.
+
+- **Nano, 2026-12-18 (`QP-25`).** Strata `6f2cbef58`, 4 RTX 3090, native MXFP4 experts. `Q6_B32` on 289 dense matrices kept KL below 0.0078 at 24 and 2,048 tokens vs stock BF16. `Q4_H64` on recurrent GDP gave 0.02242 / 0.02054 against a 0.01 gate. I kept Q6. On 1 card the separate split test cut dense storage 8.42 -> 3.93 GiB, 147 -> 196 expert slots. CPU quantization changed too.
+- **Muse, 2026-12-19 (`QP-39`).** Strata packed INT4 on RTX 3090: INT8 inputs to output and down projections broke the C++ queue. Keeping those inputs BF16 avoided 104 global max reductions per round. Check both code and [exchange cost](05-multi-gpu.md).
+- **Qwen4, 2026-12-17.** REXL3 v0.1.4 SAGE 3.89 bpw used 17.71 GiB of GPU weights plus 38.15 GiB of host table. Its [window limit](16-long-context-and-kv-quantization.md) changed with the reserve, not weight bits. Compare MTP and DFlash2 within this pack (`SD-30`).
+
+## Ternary storage is not a 1.58 bpw deployment (Muse, 2026-12-26)
+
+Three values need about 1.58 bits in the ideal code (calc). The `TQ1_0` tile with overhead went from 528 to 432 bytes, 2.0625 -> 1.6875 bpw (calc), before exceptions like a Q3_K or Q6_K head. In a rotated 19,968 x 6,656 gate at M=1, compact vs original left A10G near 79 µs but raised H100 from 15.85 to 39.95 µs and B200 from 13.84 to 30.82 µs (micro, `QP-27`). Exact tile outputs did not make unpack cheap.
+
+The H100 pilot changed only layers 24-27. WikiText-2 PPL went from 7.8595 BF16 to 8.2484. That did not qualify a full 52-layer ternary checkpoint. I would require fixed-history and long-answer controls on the packed model, including its actual head.
+
+On B200 the Q3_K-head version with INT8 KV and host overflow, 262,144 configured but just 166 input tokens, used 8,156.06 MiB incremental and 8,877.88 MiB total (1 run, `QP-26`). It missed 8 GiB before a deep test. A separate draft plus Q4 KV fit model still needed 8,599.6 MiB (calc). Neither is a physical 8 GB card result. Retest long reasoning and whole-device peak before choosing ternary.
+
+## Test the packed allocation (B200 only, December 2026)
+
+- **Qwen4 (`QP-31`).** 4 B200s, llama.cpp `a7309679`. Single-group costs favored optimized over shuffled allocation. On 2 disjoint Wiki windows, packed KL was 0.333491 optimized, 0.259304 shuffled and 0.171607 uniform `IQ3_XXS`. All 3 routed projections went low together in layers 27-34. Limit runs of low precision and rescore the pack. Clustering is a suspect, not a proven cause.
+- **Muse (`QP-28`, `QP-30`).** llama.cpp `b13729`, native `xhigh` sampling. Q4_K input lookup alone shrank the `IQ3_XXS` file 12.63 -> 10.69 GB. Macro 91.81 -> 91.95% was inside uncertainty, GPQA fell 175 -> 167 of 198. At 2.199514 bpw excluding host BF16 lookup, self-generated calibration raised macro 28.29 -> 36.01% vs Wiki but fell far short of `IQ2_XS` at 91.05%. Change the type map before collecting more calibration data.
+- **Qwen3.8-27B (`QP-36`).** At 32K, GPU lookup, Q4_0 KV, NariQ 2.5 vs IQ2_XS gave 3,014 vs 2,479 prefill and 51.1 vs 54.3 decode tok/s. Sampled device peaks were 11.662 vs 10.787 GiB. Separate CPU-lookup BF16-KV quality was 178/190 vs 179/190 with thinking off and 96/150 vs 98/150 on. NariQ 3.0 exceeded the target even at a sampled process peak of 12.248 GiB. At 2.0, quality fell to 172/190 and 91/150. Keep IQ2_XS for decode until a matched target-card run.
 
 ## Transfer checklist
 

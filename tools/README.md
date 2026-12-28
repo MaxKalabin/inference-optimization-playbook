@@ -1,6 +1,6 @@
 # Tools
 
-Two small scripts that answer orientation questions from the [situation card](../protocol/situation-card.md). Standard-library Python, no install. They are instruments for finding your place on the map, not a benchmark harness.
+Two small scripts that answer orientation questions from the [situation card](../protocol/situation-card.md). Standard-library Python, no install. They are instruments for finding your place on the map, not a benchmark harness. Neither measures KV speed. Use a [filled-window comparison](../playbook/16-long-context-and-kv-quantization.md) for that.
 
 ## route_sim.py: is routing skewed, and what can a cache give
 

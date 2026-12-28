@@ -11,11 +11,15 @@
 | Live cache | the mechanism that changes the set of experts in VRAM while running |
 | CPU lane | computing misses on the CPU straight from RAM |
 | Layer split | layers are cut into pieces per card, the cards work in turn |
-| TP | tensor parallel: every layer is divided between the cards |
+| TP | tensor parallel: ranks split tensor operations within a layer. Native TP does this inside the engine, with explicit reductions. Some tensors can stay replicated. |
 | EP | expert parallel: experts of one layer are computed on different cards |
 | All-reduce | the exchange that sums partial results of TP ranks |
+| Logical visit | one execution of a physical layer. Repeated visits can share weights but require distinct state. |
 | Prefill | processing the input that is already known |
 | Decode | generating the continuation |
+| Configured window / filled depth | maximum positions allowed vs positions actually populated. Record the effective limit after fallback and reserve room for generation. |
+| Fresh / restored | tokens processed on this pass vs positions recovered from earlier state |
+| KV precision | storage for keys and values, possibly different by layer. Independent of weight quant and activation arithmetic. |
 | Re-read | prefill of the new tokens on top of an already processed context |
 | TTFT | time from sending the request to the first token at the client |
 | KV cache | stored intermediate keys and values of attention |
@@ -34,14 +38,17 @@
 | Verify | the step where the target model checks the drafter's proposals as a batch |
 | MTP | multi-token prediction, a drafter head built into the model |
 | DFlash2, DSpark, DSpine, DFly2 | drafters used with these models: DFlash2 with Qwen and GLM, DSpark with DeepSeek and MiniMax, DSpine in a Qwen training test, DFly2 in a Hy4 test |
-| τ | tokens per speculation round (accepted drafts + 1) |
+| Acceptance | accepted proposals divided by proposed tokens. A higher cutoff can raise this ratio and lower speed. |
+| τ | emitted tokens per full speculation round, usually accepted drafts plus 1. Measure rather than inferring from acceptance. |
 | Window, rows | the positions verified in one round |
 | Teacher forcing | feeding both builds the same token IDs to compare logits |
 | KL / KLD | divergence between the distributions of a quant and the reference |
 | NLL | negative log-likelihood of the actual token |
 | REAP | expert importance score: mean router weight × norm of the output |
 | REAM | merging removed experts into the remaining ones |
-| bpw | bits per weight |
+| bpw | bits per weight. State whether scales, exceptions, padding, heads and host lookups are included. |
+| Ternary | a 3-value code, about 1.58 bits ideally (calc). Stored tiles and higher-precision exceptions determine effective bpw. |
+| GSQ-RCO | a pack family, not a guarantee that all tensors use the type in the filename |
 | Engram, PLE | large n-gram embedding tables that some of these models carry next to the weights |
 | SWA, DSA | local (sliding window) attention and sparse attention with an indexer in Hy4 Flash |
 | Maya-S, Maya-M, UD-* | names of specific quants: our own Maya quants and unsloth dynamic quants |
